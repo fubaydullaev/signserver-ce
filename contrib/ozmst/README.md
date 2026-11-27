@@ -71,3 +71,15 @@ required key persistence and certificate/profile workflow. HSM integration also
 requires a permitted available backend and public device/mechanism definitions,
 then real device tests. Production mappings, upstream scope agreement and actual
 end-to-end signing remain open; no upstream message or deployment occurred here.
+
+## Recorded native prerequisite evidence
+
+The four PKI prerequisite tests also pass on native Linux JDK 17.0.21.1+2,
+with three child processes rejecting changed signature, malformed key and
+truncated fixtures. The fresh canonical source audit covers 3,886 EJBCA and
+2,284 SignServer regular files, unchanged after testing. Verified revisions:
+EJBCA f85a4d106945dadc00af616e2ac897b843a45d2e and SignServer
+73109b33acad2def9220039626573ebc643e0a98. Retained native root:
+`/var/tmp/ozmst-keyfactor-readiness.eCtDEJ`. Source/dependency hashes and precise
+scope are in the roadmap workspace's interop/keyfactor-pki-readiness-validation.json.
+These are prerequisite tests, not complete application builds or server workflows.

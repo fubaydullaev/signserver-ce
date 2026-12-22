@@ -456,3 +456,8 @@ PkixPolicyValidator accepts an explicit trust set, leaf-first path,
 validation time, initial policy set, revocation options, certificates/CRLs
 and optional target selector. The calling application supplies a
 configured BC provider; synthetic OID registration is limited to tests.
+
+For native cross-library PKIX tests, the numbered complete CA CRL now
+includes signed Freshest CRL distribution information, allowing OpenSSL
+to select the supplied delta CRL. The Java exporter still validates the
+full corpus before completion; no network retrieval is needed.

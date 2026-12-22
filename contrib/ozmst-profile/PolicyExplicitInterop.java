@@ -23,6 +23,7 @@ public final class PolicyExplicitInterop {
     private static final Date AFTER=Date.from(java.time.Instant.parse("2027-12-01T00:00:00Z"));
     private static CertificateFactory factory;
     private static int good,bad;
+    private static boolean export;
     private static X509Certificate cert(byte[] bytes) throws Exception {
         return (X509Certificate)factory.generateCertificate(new ByteArrayInputStream(bytes));
     }
@@ -82,6 +83,17 @@ public final class PolicyExplicitInterop {
     private static void expect(String label,boolean expected,X509Certificate root,X509Certificate ca,
             X509Certificate leaf,boolean explicit,boolean mappingInhibited,boolean anyInhibited,
             Collection<?> crls,boolean deltas) throws Exception {
+        if(export){
+            List<String> record=new ArrayList<>();
+            Collections.addAll(record,label,Boolean.toString(expected),Boolean.toString(explicit),
+                Boolean.toString(mappingInhibited),Boolean.toString(anyInhibited),Boolean.toString(crls!=null),
+                Boolean.toString(deltas),Hex.toHexString(root.getEncoded()),Hex.toHexString(ca.getEncoded()),Hex.toHexString(leaf.getEncoded()));
+            if(crls!=null)for(Object object:crls){
+                if(object instanceof X509Certificate)record.add("C:"+Hex.toHexString(((X509Certificate)object).getEncoded()));
+                else record.add("R:"+Hex.toHexString(((X509CRL)object).getEncoded()));
+            }
+            System.out.println(String.join("|",record));
+        }
         try{
             PkixPolicyValidator.validate(Arrays.asList(leaf,ca),Collections.singleton(new TrustAnchor(root,null)),
                 AT,Collections.singleton(P1.getId()),explicit,mappingInhibited,anyInhibited,crls!=null,
@@ -100,6 +112,9 @@ public final class PolicyExplicitInterop {
         b.addExtension(Extension.cRLNumber,false,new CRLNumber(BigInteger.valueOf(number)));
         b.addExtension(Extension.authorityKeyIdentifier,false,new AuthorityKeyIdentifier(spki(issuer)));
         if(base!=null)b.addExtension(Extension.deltaCRLIndicator,true,new CRLNumber(BigInteger.valueOf(base)));
+        if(number==10 && base==null)b.addExtension(Extension.freshestCRL,false,new CRLDistPoint(new DistributionPoint[]{
+            new DistributionPoint(new DistributionPointName(new GeneralNames(new GeneralName(GeneralName.uniformResourceIdentifier,
+                "https://example.test/synthetic-delta.crl"))),null,null)}));
         if(serial!=null)b.addCRLEntry(serial,BEFORE,reason);
         return crl(b.build(signer(issuer,scalar)).getEncoded());
     }
@@ -150,6 +165,7 @@ public final class PolicyExplicitInterop {
         return crl(b.build(signer(delegate,4)).getEncoded());
     }
     public static void main(String[] args) throws Exception {
+        export=args.length==3 && "--export".equals(args[2]);
         PkixExplicitInterop.install(args[0]);
         factory=CertificateFactory.getInstance("X.509","BC");
         for(String line:Files.readAllLines(Paths.get(args[1]))){

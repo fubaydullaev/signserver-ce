@@ -390,3 +390,19 @@ token drivers and deployed CA/signing servers require separate validation.
 National curve, S-box and PKI production assignments remain unverified.
 Sources: https://www.rfc-editor.org/rfc/rfc5652 and
 https://www.rfc-editor.org/rfc/rfc5280.
+
+### Java application interoperability
+
+With the OZmst-enabled BC core/provider classes and matching bcpkix and
+bcutil libraries on the Java classpath, compile the three public test
+runners in this directory. Run each in a separate JVM:
+
+    java -cp <compiled-classes-and-BC-libraries> PkixExplicitInterop multi-cases.vec pkix.vec
+    java -cp <compiled-classes-and-BC-libraries> ApplicationExplicitInterop multi-cases.vec pkix.vec
+    java -cp <compiled-classes-and-BC-libraries> CmsExplicitInterop multi-cases.vec cms-operator.vec
+
+The CMS runner exercises the real BC CMS operator API. It verifies 80
+signers (20 attached and 20 detached two-signer envelopes), checks
+embedded object counts and rejects 20 altered detached payloads. These
+tests exercise the provider/operator interfaces; they use public
+synthetic keys and do not configure or deploy EJBCA or SignServer.

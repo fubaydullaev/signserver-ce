@@ -461,3 +461,25 @@ For native cross-library PKIX tests, the numbered complete CA CRL now
 includes signed Freshest CRL distribution information, allowing OpenSSL
 to select the supplied delta CRL. The Java exporter still validates the
 full corpus before completion; no network retrieval is needed.
+
+## Stock SignServer deployed signing probe
+
+Run with PowerShell 7.4 or newer and Docker:
+
+    pwsh -File contrib/ozmst-profile/test-stock-deployment.ps1
+
+The probe starts the official pinned SignServer Community image in a
+disposable network-disabled container. It creates an internal software
+token and a PlainSigner worker, generates an RSA key, checks the key via
+the deployed CLI, creates a CSR, and requests a real signature through
+the local HTTP endpoint. The signature is independently verified against
+the CSR public key using .NET cryptography. It then checks the failure
+of key generation for the OZmSt key OID 1.2.860.3.15.2.1.2.1 with the stock
+BC provider. All worker configuration, temporary files and credentials are
+ephemeral. No ports are published.
+
+The baseline identifies the provider key-generation dependency. Positive
+deployed OZmSt signing still requires an explicit-profile provider and
+compatible application configuration.
+
+Reference: https://docs.keyfactor.com/container/9.6.2-7.8.1/signserver/signserver-container-set

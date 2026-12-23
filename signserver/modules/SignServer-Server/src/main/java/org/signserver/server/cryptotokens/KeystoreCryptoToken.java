@@ -12,6 +12,8 @@
  *************************************************************************/
 package org.signserver.server.cryptotokens;
 
+import org.signserver.server.cesecore.certificates.util.AlgorithmConstants;
+
 import org.apache.commons.lang3.StringUtils;
 import org.bouncycastle.jcajce.CompositePrivateKey;
 import org.bouncycastle.jcajce.spec.SLHDSAParameterSpec;
@@ -24,6 +26,7 @@ import java.security.*;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.spec.AlgorithmParameterSpec;
+import java.security.spec.ECGenParameterSpec;
 import java.util.*;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -418,7 +421,13 @@ public class KeystoreCryptoToken extends BaseCryptoToken {
 
                 String sigAlgName = null;
 
-                if ("ECDSA".equals(keyAlgorithm)) {
+                if (AlgorithmConstants.KEYALGORITHM_OZMST2.equals(keyAlgorithm)) {
+                    if (signatureAlgorithm == null || !signatureAlgorithm.startsWith(AlgorithmConstants.OZMST2_SIGNATURE_OID_PREFIX)) {
+                        throw new InvalidAlgorithmParameterException("Set an explicit OZmSt SIGNATUREALGORITHM on the crypto token");
+                    }
+                    kpg.initialize(new ECGenParameterSpec(keySpec));
+                    sigAlgName = signatureAlgorithm;
+                } else if ("ECDSA".equals(keyAlgorithm)) {
                     kpg.initialize(ECNamedCurveTable.getParameterSpec(keySpec));
                 } else if ("SLH-DSA".equalsIgnoreCase(keyAlgorithm)) {
                     try {

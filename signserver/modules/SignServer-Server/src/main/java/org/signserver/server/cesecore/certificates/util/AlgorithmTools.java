@@ -182,7 +182,9 @@ public abstract class AlgorithmTools {
      */
     public static String getKeyAlgorithm(final PublicKey publickey) {
         String keyAlg = null;
-        if (publickey instanceof RSAPublicKey) {
+        if (publickey != null && AlgorithmConstants.KEYALGORITHM_OZMST2.equals(publickey.getAlgorithm())) {
+            keyAlg = AlgorithmConstants.KEYALGORITHM_OZMST2;
+        } else if (publickey instanceof RSAPublicKey) {
             keyAlg  = AlgorithmConstants.KEYALGORITHM_RSA;
         } else if (publickey instanceof EdDSAPublicKey) {
             keyAlg = AlgorithmConstants.KEYALGORITHM_EDDSA;
@@ -366,6 +368,9 @@ public abstract class AlgorithmTools {
             throw new IllegalArgumentException("Null public key. Unable to retrieve default signature algorithm.");
         }
         final String keyAlg = publicKey.getAlgorithm().toUpperCase(Locale.ENGLISH);
+        if (AlgorithmConstants.KEYALGORITHM_OZMST2.equals(keyAlg)) {
+            throw new IllegalArgumentException("An explicit OZmSt SIGNATUREALGORITHM is required");
+        }
         switch (keyAlg) {
             case "EC":
             case "ECDSA":
@@ -403,6 +408,9 @@ public abstract class AlgorithmTools {
             throw new IllegalArgumentException("Null public key. Unable to retrieve default signature algorithm.");
         }
         final String keyAlg = publicKey.getAlgorithm().toUpperCase(Locale.ENGLISH);
+        if (AlgorithmConstants.KEYALGORITHM_OZMST2.equals(keyAlg)) {
+            throw new IllegalArgumentException("An explicit OZmSt SIGNATUREALGORITHM is required");
+        }
         switch (keyAlg) {
             case "ECDSA":
                 result = "NONEwithECDSA";

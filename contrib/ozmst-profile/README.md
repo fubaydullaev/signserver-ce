@@ -483,3 +483,66 @@ deployed OZmSt signing still requires an explicit-profile provider and
 compatible application configuration.
 
 Reference: https://docs.keyfactor.com/container/9.6.2-7.8.1/signserver/signserver-container-set
+
+## Explicit OZmSt internal token and EJBCA enrollment
+
+The software keystore token supports generation of algorithm 2 keys
+using the numeric key OID 1.2.860.3.15.2.1.2.1 and the configured curve
+OID as key specification. Set SIGNATUREALGORITHM explicitly on the
+token and signing workers. The BC provider enforces the configured key,
+curve, hash and signature association. Missing profile configuration,
+unknown curves and mismatched signature OIDs fail closed. The
+application does not infer a signature algorithm from a numeric key OID.
+
+Compile the changed AlgorithmConstants, AlgorithmTools and
+KeystoreCryptoToken classes against the actual Java 21 SignServer EAR
+libraries. For a disposable test installation, patch the local
+SignServer-Server jar using patch-application-jars.py and mount it
+at the source lib directory from which the container builds its EAR.
+The same utility patches EJBCA's cesecore-common and cesecore-x509ca
+JARs using their separate compiled class outputs. It expects
+app-stock/ejbca-compile/lib, app-stock/signserver-compile/lib and the
+app-patches/ejbca and app-patches/signserver class directories under
+the local BC bundle directory. These local patched artifacts are not
+release JARs.
+
+Start the isolated deployments with the BC fork's packaged provider,
+utility and PKI JARs mounted both in WildFly and in the application
+library directories. Use the explicit synthetic profile JVM property.
+Configure an INTERNAL KeystoreCryptoToken, PlainSigner and CMSSigner
+worker with the numeric signature OID 1.2.860.3.15.2.1.2.2.2.2 for
+the synthetic curve parameter 1.2.860.3.15.2.1.2.1.1.
+
+    signserver generatekey TOKEN_ID -keyalg 1.2.860.3.15.2.1.2.1 -keyspec 1.2.860.3.15.2.1.2.1.1 -alias generated
+    signserver testkey TOKEN_ID generated
+    signserver generatecertreq PLAIN_WORKER_ID CN=OzmstGeneratedSigner 1.2.860.3.15.2.1.2.2.2.2 /tmp/ozmst-generated.csr -alias generated
+
+Enroll the CSR through the EJBCA fork's explicit certificate and
+end-entity profiles. Import the issued leaf and CA certificate chain
+with importcertificatechain, and reload the token and workers.
+Send the same public message to the plain and CMS worker endpoints.
+The generated private key never leaves the internal SignServer token.
+
+VerifyGeneratedDeployment.java checks the actual CSR signature, the
+issued certificate's public key, its path to the supplied issuing CA,
+the raw signature, signed CMS attributes and embedded signer certificate.
+It accepts a directory containing ozmst-generated.csr,
+ozmst-generated-issued.pem, ozmst-management-ca.pem,
+ozmst-generated-message.txt, ozmst-generated.sig and ozmst-generated.cms.
+It writes ozmst-generated-der.cms for independent native verification.
+Use the BC bundle classpath and explicit profile JVM property.
+
+    python -B verify_deployment_native.py RESULT_DIRECTORY . EXPLICIT_DIGEST_DLL generated
+
+This verifies the generated CSR and both signatures with the independent
+native digest and Python elliptic-curve arithmetic, and rejects
+tampering. VerifyDeployment.java also verifies the separate imported-key
+workflow using pkix.vec and the original pinned synthetic certificate.
+
+In the deployed tests, the token generated a fresh OZmSt key, produced
+its CSR, obtained an issued certificate from EJBCA and imported the
+chain. The plain worker returned a 64-byte signature and the CMS
+worker returned an attached signed-data object. Both verified with
+the independent native digest/EC implementation. The unknown curve
+and mismatched signature-profile requests failed, and the generated
+key remained functional. The tests use synthetic explicit parameters.

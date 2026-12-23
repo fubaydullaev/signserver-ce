@@ -128,6 +128,8 @@ public final class AlgorithmConstants {
             SIGALG_SLHDSA_SHAKE_256S
     };
 
+    public static final String KEYALGORITHM_OZMST2 = "1.2.860.3.15.2.1.2.1";
+    public static final String OZMST2_SIGNATURE_OID_PREFIX = "1.2.860.3.15.2.1.2.2.2.";
     public static final String KEYALGORITHM_RSA         = "RSA";
     public static final String KEYALGORITHM_EC          = "EC";
     public static final String KEYALGORITHM_ECDSA       = "ECDSA"; //The same as "EC", just named differently sometimes. "EC" and "ECDSA" should be handled in the same way

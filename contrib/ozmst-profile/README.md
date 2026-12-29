@@ -643,3 +643,27 @@ OID. It checks the original, a replacement and the restored signer for
 direct bytes, streamed bytes and CMS with and without signed attributes.
 It also checks changed content, missing verification keys and RSA
 pass-through. It runs locally without an HSM or an application server.
+
+### Deployed worker key replacement
+
+Run from the profile directory in a checkout containing the CMSSigner
+module sources. Use PowerShell 7.4+, JDK 21, the pinned local CE 7.7.1
+image, the explicit BC bundle, extracted EAR lib directory and the fork's
+patched SignServer-Server-7.7.1.jar described above.
+
+    ./test-worker-binding.ps1 -ProviderDir PROVIDER_DIRECTORY -ServerLib EAR_LIBRARY_DIRECTORY -PatchedServer PATCHED_SERVER_JAR
+
+The script builds both workers in a temporary directory and deploys the
+patched module inside a fresh container with Docker networking disabled.
+The loopback HTTPS endpoint uses disposable self-signed TLS and NOAUTH.
+The internal software token generates two keys. A short-lived synthetic
+issuer signs the original worker's verified CSR. Only public certificate
+material, the message and responses cross the container boundary.
+
+The same certificate chain remains configured while DEFAULTKEY changes
+from original to replacement and back. Original and restored requests
+must produce verifiable plain and attached CMS signatures. Each negative
+request must return HTTP 500 with an HTML error response and a new
+signing key mismatch diagnostic. The test rejects generic outages.
+This checks alias substitution on a software token. Physical disconnection
+and vendor-specific token events require separate deployment evidence.

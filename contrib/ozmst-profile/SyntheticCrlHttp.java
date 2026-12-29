@@ -11,7 +11,7 @@ public final class SyntheticCrlHttp {
             try {
                 String path = exchange.getRequestURI().getPath();
                 if(!"GET".equals(exchange.getRequestMethod()) ||
-                   !("/root.crl".equals(path) || "/leaf.crl".equals(path))) {
+                   !path.matches("/(701[1-9]|702[0-9]|7030)/(root|leaf)[.]crl")) {
                     exchange.sendResponseHeaders(404, -1);
                     return;
                 }

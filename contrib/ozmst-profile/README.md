@@ -612,9 +612,9 @@ and a separate directory of extracted SignServer 7.7.1 EAR lib jars.
     ./test-validation-http.ps1 -ProviderDir PROVIDER_DIRECTORY -ServerLib EAR_LIBRARY_DIRECTORY
 
 The script starts a disposable server with networking disabled and no
-published ports. Only the first explicit test profile is used. A loopback
-HTTP service supplies root and issuer lists. The test submits the same
+published ports. Workers 7011 through 7030 each use one synthetic profile. A loopback
+HTTP service supplies root and issuer lists. For each worker it submits the same
 certificate through ValidationWSService/ValidationWS four times and checks
 VALID, DONTVERIFY with a revocation diagnostic, DONTVERIFY with a signature
-diagnostic and VALID after restoration. It requires four GETs per URL.
+diagnostic and VALID after restoration. It checks four GETs for each of 40 URLs.
 The worker uses NOAUTH solely inside this isolated synthetic container.

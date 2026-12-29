@@ -24,8 +24,10 @@ try {
     java -cp $cp WorkerHttpFixture multi-cases.vec pkix.vec $dir
     if($LASTEXITCODE){throw 'Fixture generation failed'}
     Copy-Item SyntheticCrlHttp.java $dir
-    Copy-Item "$dir\4.crl" "$dir\root.crl"
-    Copy-Item "$dir\5.crl" "$dir\leaf.crl"
+    foreach($worker in 7011..7030){
+        Copy-Item "$dir\$worker\4.crl" "$dir\$worker\root.crl"
+        Copy-Item "$dir\$worker\5.crl" "$dir\$worker\leaf.crl"
+    }
     $opts=@('run','-d','--name',$cn,'--network','none','--hostname','localhost','-e','TLS_SETUP_ENABLED=simple','-e','JAVA_TOOL_OPTIONS=-Dorg.bouncycastle.ozmst.algorithm2.config=/tmp/synthetic-profiles.properties')
     foreach($lib in 'bcprov','bcutil','bcpkix'){
     foreach($target in "$root/wildfly-39.0.1.Final/modules/system/layers/base/org/bouncycastle/$lib.jar","$root/wildfly-39.0.1.Final/modules/system/layers/base/org/bouncycastle/$lib/main/$lib-jdk18on-1.83.jar","$root/signserver/lib/ext/$lib-jdk18on-1.84.jar"){
@@ -44,23 +46,27 @@ try {
     }
     if($i -eq 90){throw 'ValidationWS startup timeout'}
     Invoke-Docker exec $cn $cli setproperties /tmp/http-wildfly/worker.properties | Out-Null
-    Invoke-Docker exec $cn $cli reload 7011 | Out-Null
-    foreach($id in 5,6,7,5){
-        Invoke-Docker cp "$dir\$id.crl" "${cn}:/tmp/http-wildfly/leaf.crl"
-        [xml]$reply=(Invoke-Docker exec $cn curl -fsS --max-time 20 -H 'Content-Type: text/xml; charset=utf-8' -H 'SOAPAction: ""' --data-binary '@/tmp/http-wildfly/validate.xml' $endpoint) -join "`n"
-        $decision=$reply.SelectSingleNode("//*[local-name()='isValidResponse']/return")
-        $expected=if($id -eq 5){'VALID'}else{'DONTVERIFY'}
-        $reason=switch($id){5 {'Trust anchor'} 6 {'Certificate revocation after'} 7 {'Cannot verify CRL'}}
-        if(!$decision -or $decision.status -ne $expected -or $decision.statusMessage -notmatch $reason){
-            throw "Unexpected response for list $id, $($decision.status) $($decision.statusMessage)"
+    Invoke-Docker exec $cn $cli reload all | Out-Null
+    foreach($worker in 7011..7030){
+        foreach($id in 5,6,7,5){
+            Invoke-Docker cp "$dir\$worker\$id.crl" "${cn}:/tmp/http-wildfly/$worker/leaf.crl"
+            [xml]$reply=(Invoke-Docker exec $cn curl -fsS --max-time 20 -H 'Content-Type: text/xml; charset=utf-8' -H 'SOAPAction: ""' --data-binary "@/tmp/http-wildfly/$worker/validate.xml" $endpoint) -join "`n"
+            $decision=$reply.SelectSingleNode("//*[local-name()='isValidResponse']/return")
+            $expected=if($id -eq 5){'VALID'}else{'DONTVERIFY'}
+            $reason=switch($id){5 {'Trust anchor'} 6 {'Certificate revocation after'} 7 {'Cannot verify CRL'}}
+            if(!$decision -or $decision.status -ne $expected -or $decision.statusMessage -notmatch $reason){
+                throw "Unexpected response for list $id, $($decision.status) $($decision.statusMessage)"
+            }
+            "Worker $worker list $id $expected ($reason)"
         }
-        "List $id $expected ($reason)"
     }
     $fetches=Invoke-Docker exec $cn cat /tmp/issuer-fetch.log
-    foreach($uri in '/root.crl','/leaf.crl'){
-        if(@($fetches | Where-Object {$_ -eq $uri}).Count -ne 4){throw "Expected four GETs for $uri"}
+    foreach($worker in 7011..7030){
+        foreach($uri in "/$worker/root.crl","/$worker/leaf.crl"){
+            if(@($fetches | Where-Object {$_ -eq $uri}).Count -ne 4){throw "Expected four GETs for $uri"}
+        }
     }
-    'ValidationWS passed four decisions and eight HTTP fetches'
+    'ValidationWS passed 80 decisions and 160 HTTP fetches'
 } finally {
     if($created){ & docker rm -f $cn | Out-Null }
     Pop-Location

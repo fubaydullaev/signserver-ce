@@ -30,7 +30,7 @@ public final class ServerCrlInterop extends CRLValidator {
     }
     // Re-sign only these public test lists with their documented toy scalars.
     // The application evaluates dates using the system clock.
-    private byte[] evidence(String hex, int scalar) throws Exception {
+    static byte[] evidence(String hex, int scalar, List<Certificate> chain) throws Exception {
         ASN1Sequence list = ASN1Sequence.getInstance(Hex.decode(hex));
         ASN1Sequence tbs = ASN1Sequence.getInstance(list.getObjectAt(0));
         ASN1EncodableVector fields = new ASN1EncodableVector();
@@ -65,7 +65,7 @@ public final class ServerCrlInterop extends CRLValidator {
                 Certificate target = factory.generateCertificate(new ByteArrayInputStream(Hex.decode(fields[3])));
                 for(int id : new int[]{4,5,6,7,8}) {
                     Path file = tmp.resolve(id + ".crl");
-                    byte[] encoded = worker.evidence(fields[id >= 7 ? 5 : id], id == 4 ? 1 : 2);
+                    byte[] encoded = evidence(fields[id >= 7 ? 5 : id], id == 4 ? 1 : 2, worker.chain);
                     if(id == 7) encoded[encoded.length - 1] ^= 1;
                     Files.write(file, encoded);
                     if(id >= 6) worker.lists.remove(1);

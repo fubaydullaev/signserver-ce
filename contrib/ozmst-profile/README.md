@@ -583,3 +583,21 @@ issuer scalars and checks the issuer keys before signing. Each profile
 must return VALID, DONTVERIFY for revocation, DONTVERIFY for a bad
 signature, then VALID again. The diagnostic checks target the English
 messages from the tested provider.
+
+## ValidationServiceWorker HTTP integration
+
+Use the same test provider, JDK, clock window and classpath as ServerCrlInterop.
+Include the SignServer configuration resources. The isolated image test used
+conf/cesecore.properties with intresources.preferredlanguage=en and
+intresources.secondarylanguage=en on the classpath.
+
+    javac -proc:none -cp PROVIDER_AND_SERVER_CP -d OUTPUT PkixExplicitInterop.java ServerCrlInterop.java WorkerCrlInterop.java
+    java -cp RUN_CP WorkerCrlInterop multi-cases.vec pkix.vec
+
+WorkerCrlInterop calls ValidationServiceWorker.processData with the default
+validation service and a configured CRLValidator. Each profile reuses one
+worker and two loopback URLs on an ephemeral port. It requires two HTTP
+GETs per request and checks valid, revoked, invalid signature and valid
+again in sequence. The server stops in a finally block. Across 20 profiles
+the expected total is 160 GETs for 80 decisions. This runs in-process with
+no database or external endpoint. No application server boot is required.

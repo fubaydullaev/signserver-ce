@@ -564,3 +564,22 @@ revocation and valid paths. The 820 rollover checks exercise named direct
 and delegated lists. Both use offline evidence through PkixPolicyValidator.
 These commands exercise the profile adapter. They do not deploy a server
 or enable an online distribution point.
+
+## SignServer 7.7.1 CRLValidator integration
+
+Use JDK 21 and the synthetic provider bundle described above. Append the
+SignServer EAR lib directory wildcard to the classpath after the provider
+jars. Include OUTPUT first in RUN_CP.
+
+    javac -proc:none -cp PROVIDER_AND_SERVER_CP -d OUTPUT PkixExplicitInterop.java ServerCrlInterop.java
+    java -cp RUN_CP ServerCrlInterop multi-cases.vec pkix.vec
+
+The test supplies a local chain, trust decision and file URLs to the real
+CRLValidator.validate method. It exercises CRL loading and BC validation
+without a database or web endpoint. The application uses wall time. Run
+within the test chain validity window from December 21, 2026 through
+November 30, 2027 UTC. The runner refreshes nextUpdate with public toy
+issuer scalars and checks the issuer keys before signing. Each profile
+must return VALID, DONTVERIFY for revocation, DONTVERIFY for a bad
+signature, then VALID again. The diagnostic checks target the English
+messages from the tested provider.

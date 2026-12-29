@@ -601,3 +601,20 @@ GETs per request and checks valid, revoked, invalid signature and valid
 again in sequence. The server stops in a finally block. Across 20 profiles
 the expected total is 160 GETs for 80 decisions. This runs in-process with
 no database or external endpoint. No application server boot is required.
+
+## Deployed WildFly ValidationWS test
+
+Use PowerShell 7, Docker with the pinned local SignServer CE image and JDK
+21 during the ServerCrlInterop date window. Supply the rebuilt synthetic
+BC bundle (bcprov.jar, bcpkix.jar, bcutil.jar, synthetic-profiles.properties)
+and a separate directory of extracted SignServer 7.7.1 EAR lib jars.
+
+    ./test-validation-http.ps1 -ProviderDir PROVIDER_DIRECTORY -ServerLib EAR_LIBRARY_DIRECTORY
+
+The script starts a disposable server with networking disabled and no
+published ports. Only the first explicit test profile is used. A loopback
+HTTP service supplies root and issuer lists. The test submits the same
+certificate through ValidationWSService/ValidationWS four times and checks
+VALID, DONTVERIFY with a revocation diagnostic, DONTVERIFY with a signature
+diagnostic and VALID after restoration. It requires four GETs per URL.
+The worker uses NOAUTH solely inside this isolated synthetic container.

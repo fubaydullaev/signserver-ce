@@ -338,7 +338,8 @@ public class CMSSigner extends BaseSigner {
             throws OperatorCreationException, CertificateEncodingException, CMSException, IllegalRequestException, IOException {
         final CMSSignedDataStreamGenerator generator
                     = new CMSSignedDataStreamGenerator();
-        final ContentSigner contentSigner = new JcaContentSignerBuilder(sigAlg).setProvider(crypto.getProvider()).build(crypto.getPrivateKey());
+        final ContentSigner contentSigner = OzmstSignerBinding.bind(
+                new JcaContentSignerBuilder(sigAlg).setProvider(crypto.getProvider()).build(crypto.getPrivateKey()), cert, null);
         final DigestCalculatorProvider calc =
                 new JcaDigestCalculatorProviderBuilder().setProvider("BC").build();
         JcaSignerInfoGeneratorBuilder signerInfoGeneratorBuilder =
@@ -415,7 +416,8 @@ public class CMSSigner extends BaseSigner {
             throws OperatorCreationException, CertificateEncodingException, CMSException, IOException, IllegalRequestException {
         final CMSSignedDataGenerator generator
                     = new CMSSignedDataGenerator();
-        final ContentSigner contentSigner = new JcaContentSignerBuilder(sigAlg).setProvider(crypto.getProvider()).build(crypto.getPrivateKey());
+        final ContentSigner contentSigner = OzmstSignerBinding.bind(
+                new JcaContentSignerBuilder(sigAlg).setProvider(crypto.getProvider()).build(crypto.getPrivateKey()), cert, null);
         final byte[] digestData = requestData.getAsByteArray();
         final AlgorithmIdentifier alg = clientSideHelper.getClientSideHashAlgorithm(requestContext);
                 

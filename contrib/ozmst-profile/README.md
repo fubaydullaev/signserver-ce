@@ -618,3 +618,28 @@ certificate through ValidationWSService/ValidationWS four times and checks
 VALID, DONTVERIFY with a revocation diagnostic, DONTVERIFY with a signature
 diagnostic and VALID after restoration. It checks four GETs for each of 40 URLs.
 The worker uses NOAUTH solely inside this isolated synthetic container.
+
+### Worker key binding
+
+PlainSigner and CMSSigner now check explicit algorithm 2 signature OIDs
+against the signing certificate using the configured BC verifier. Plain
+signing without a certificate uses the acquired public key for that
+request. That fallback cannot establish identity across independent
+requests. Configure a signing certificate to pin the expected identity.
+The streaming check receives the bytes sent to ContentSigner, including
+DER signed attributes when present. A mismatch aborts signature delivery.
+An attached CMS stream may already contain content. Discard incomplete
+responses on errors. No signing retry is performed by the wrapper.
+
+Compile OzmstSignerBinding, PlainSigner and CMSSigner with the fork's
+patched SignServer-Server JAR, the explicit provider bundle and the 7.7.1
+EAR libraries. Include the resulting classes first on RUN_CP. Use JDK 21.
+
+    javac -proc:none -cp RUN_CP -d OUTPUT WorkerBindingTest.java
+    java -Dorg.bouncycastle.ozmst.algorithm2.config=synthetic-profiles.properties -cp RUN_CP org.signserver.module.cmssigner.WorkerBindingTest
+
+The harness creates two disposable keys with the same curve and signature
+OID. It checks the original, a replacement and the restored signer for
+direct bytes, streamed bytes and CMS with and without signed attributes.
+It also checks changed content, missing verification keys and RSA
+pass-through. It runs locally without an HSM or an application server.

@@ -363,7 +363,7 @@ public class PlainSigner extends BaseSigner {
                 
                 signature.initSign(privKey);
                 signature.update(dataToSign);
-                signedbytes = signature.sign();
+                signedbytes = OzmstSignerBinding.verify(sigAlg, cert, publicKey, dataToSign, signature.sign());
             } else {
                 try (final InputStream in = requestData.getAsInputStream()) {
                     // Special case as BC (ContentSignerBuilder) does not handle NONEwithRSA
@@ -402,7 +402,7 @@ public class PlainSigner extends BaseSigner {
                         // Use BC for this as it supports the old algorithm names etc
                         JcaContentSignerBuilder signerBuilder = new JcaContentSignerBuilder(effectiveSigAlgName);
                         signerBuilder.setProvider(crypto.getProvider());
-                        ContentSigner signer = signerBuilder.build(privKey);
+                        ContentSigner signer = OzmstSignerBinding.bind(signerBuilder.build(privKey), cert, publicKey);
 
                         try (OutputStream signerOut = signer.getOutputStream()) {
                             final byte[] buffer = new byte[4096];

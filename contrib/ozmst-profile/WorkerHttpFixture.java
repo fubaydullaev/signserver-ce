@@ -11,6 +11,7 @@ public class WorkerHttpFixture {
         var factory = CertificateFactory.getInstance("X.509","BC");
         Path dir = Paths.get(args[2]);
         boolean deltas = args.length == 4 && "--delta".equals(args[3]);
+        boolean rollover = args.length == 4 && "--rollover".equals(args[3]);
         List<String> rows = Files.readAllLines(Paths.get(args[1]));
         if(rows.size() != 20) throw new IllegalArgumentException("Expected 20 profiles");
         Properties props = new Properties();
@@ -22,26 +23,35 @@ public class WorkerHttpFixture {
             String[] f = rows.get(index).split("\\|");
             List<Certificate> chain = new ArrayList<>();
             StringBuilder pem = new StringBuilder();
-            for(int i : new int[]{1,0}) {
+            for(int i : rollover ? new int[]{0} : new int[]{1,0}) {
                 byte[] der = Hex.decode(f[i]);
                 chain.add(factory.generateCertificate(new ByteArrayInputStream(der)));
                 pem.append("-----BEGIN CERTIFICATE-----\n")
                    .append(Base64.getMimeEncoder().encodeToString(der))
                    .append("\n-----END CERTIFICATE-----\n");
             }
-            for(int id : new int[]{4,5,6,7}) {
-                byte[] encoded = ServerCrlInterop.evidence(f[id == 7 ? 5 : id], id == 4 ? 1 : 2, chain);
-                if(id == 7) encoded[encoded.length-1] ^= 1;
-                Files.write(folder.resolve(id + ".crl"),encoded);
-            }
-            if(deltas) {
-                Files.write(folder.resolve("base.crl"),ServerCrlInterop.numbered(f[5],10,-1,chain));
-                for (int id = 21; id <= 26; ++id) {
-                    Files.write(folder.resolve("base-" + id + ".crl"), ServerCrlInterop.lifecycleBase(f,id,chain));
-                    Files.write(folder.resolve(id + ".crl"), ServerCrlInterop.lifecycleDelta(f,id,chain));
+            if (rollover) {
+                List<Certificate> signers = new ArrayList<>();
+                signers.add(factory.generateCertificate(new ByteArrayInputStream(Hex.decode(f[1]))));
+                signers.add(chain.get(0));
+                for (int id : new int[]{3,4,5,6,7,8,17,18,19,26,35,36}) {
+                    Files.write(folder.resolve(id+".crl"),ServerCrlInterop.rolloverList(f,id,signers));
                 }
-                for (int id : new int[]{11,13,14,15,16}) {
-                    Files.write(folder.resolve(id + ".crl"),ServerCrlInterop.deltaEvidence(f,id,chain));
+            } else {
+                for(int id : new int[]{4,5,6,7}) {
+                    byte[] encoded = ServerCrlInterop.evidence(f[id == 7 ? 5 : id], id == 4 ? 1 : 2, chain);
+                    if(id == 7) encoded[encoded.length-1] ^= 1;
+                    Files.write(folder.resolve(id + ".crl"),encoded);
+                }
+                if(deltas) {
+                    Files.write(folder.resolve("base.crl"),ServerCrlInterop.numbered(f[5],10,-1,chain));
+                    for (int id = 21; id <= 26; ++id) {
+                        Files.write(folder.resolve("base-" + id + ".crl"), ServerCrlInterop.lifecycleBase(f,id,chain));
+                        Files.write(folder.resolve(id + ".crl"), ServerCrlInterop.lifecycleDelta(f,id,chain));
+                    }
+                    for (int id : new int[]{11,13,14,15,16}) {
+                        Files.write(folder.resolve(id + ".crl"),ServerCrlInterop.deltaEvidence(f,id,chain));
+                    }
                 }
             }
             String key = "WORKER" + worker + ".";
@@ -56,10 +66,14 @@ public class WorkerHttpFixture {
                 props.setProperty(key+"VAL1.USEDELTACRLS","true");
                 props.setProperty(key+"VAL1.ISSUER1.CRLPATHS",url+"root.crl,"+url+"base.crl,"+url+"delta.crl");
             }
+            if (rollover) {
+                props.setProperty(key+"VAL1.USEDELTACRLS","true");
+                props.setProperty(key+"VAL1.ISSUER1.CRLSIGNERCERT",Base64.getEncoder().encodeToString(Hex.decode(f[1])));
+            }
             String body = "<s:Envelope xmlns:s='http://schemas.xmlsoap.org/soap/envelope/'><s:Body>"
                 + "<v:isValid xmlns:v='gen.ws.validationservice.protocol.signserver.org'>"
                 + "<serviceName>" + name + "</serviceName><base64Cert>"
-                + Base64.getEncoder().encodeToString(Hex.decode(f[3]))
+                + Base64.getEncoder().encodeToString(Hex.decode(f[rollover ? 2 : 3]))
                 + "</base64Cert></v:isValid></s:Body></s:Envelope>";
             Files.writeString(folder.resolve("validate.xml"),body);
         }

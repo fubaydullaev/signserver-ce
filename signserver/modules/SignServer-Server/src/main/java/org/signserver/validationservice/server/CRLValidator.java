@@ -52,6 +52,66 @@ public class CRLValidator extends BaseValidator {
     private static final Logger LOG = Logger.getLogger(CRLValidator.class);
     private boolean useDeltaCRLs;
 
+    // Same-name signers can each publish a complete list. Check each authority
+    // separately so that a clear list cannot hide the other signer's revocation.
+    private static List<CertStore> signerStores(List<Object> evidence, X509Certificate issuer,
+                                                X509Certificate replacement) throws Exception {
+        List<Object> shared = new ArrayList<>();
+        List<Object> original = new ArrayList<>();
+        List<Object> rollover = new ArrayList<>();
+        for (Object item : evidence) {
+            if (!(item instanceof X509CRL)
+                    || !issuer.getSubjectX500Principal().equals(((X509CRL)item).getIssuerX500Principal())) {
+                shared.add(item);
+                continue;
+            }
+            X509CRL list = (X509CRL)item;
+            try {
+                list.verify(issuer.getPublicKey(), "BC");
+                original.add(list);
+            } catch (java.security.SignatureException mismatch) {
+                list.verify(replacement.getPublicKey(), "BC");
+                rollover.add(list);
+            }
+        }
+        List<CertStore> result = new ArrayList<>();
+        for (List<Object> group : Arrays.asList(original, rollover)) {
+            if (!group.isEmpty()) {
+                group.addAll(shared);
+                result.add(CertStore.getInstance("Collection", new CollectionCertStoreParameters(group)));
+            }
+        }
+        if (result.isEmpty()) {
+            throw new java.security.cert.CRLException("No CRL supplied for the rollover issuer");
+        }
+        return result;
+    }
+
+    /**
+     * A same-subject replacement signed by the existing issuer is evidence,
+     * never an extra trust anchor. Never use its distribution points as URLs.
+     */
+    private X509Certificate configuredCrlSigner(Certificate target, X509Certificate issuer,
+            CertificateFactory factory) throws Exception {
+        Properties settings = getIssuerProperties(target);
+        if (settings == null || !settings.containsKey("CRLSIGNERCERT")) {
+            return null;
+        }
+        byte[] der = java.util.Base64.getDecoder().decode(settings.getProperty("CRLSIGNERCERT").trim());
+        java.io.ByteArrayInputStream input = new java.io.ByteArrayInputStream(der);
+        X509Certificate signer = (X509Certificate)factory.generateCertificate(input);
+        boolean[] usage = signer.getKeyUsage();
+        if (input.available() != 0 || !Arrays.equals(der, signer.getEncoded())
+                || !issuer.getSubjectX500Principal().equals(signer.getSubjectX500Principal())
+                || !issuer.getSubjectX500Principal().equals(signer.getIssuerX500Principal())
+                || signer.getBasicConstraints() < 0 || usage == null || usage.length < 7 || !usage[6]
+                || Arrays.equals(issuer.getPublicKey().getEncoded(), signer.getPublicKey().getEncoded())) {
+            throw new SignServerException("Invalid same-name CRL signing certificate");
+        }
+        signer.verify(issuer.getPublicKey(), "BC");
+        return signer;
+    }
+
     /**
      * @param workerId
      * @param validatorId
@@ -218,12 +278,25 @@ public class CRLValidator extends BaseValidator {
         CertificateFactory certFactory;
         CertPathValidator validator = null;
         PKIXParameters params = null;
+        CertPath signerPath = null;
+        List<CertStore> authorityStores = null;
         try {
             certFactory = CertificateFactory.getInstance("X509", "BC");
 
             // Initialize certStore with certificate chain and certificate in question
             certsAndCRLS.addAll(certChain);
             certsAndCRLS.add(cert);
+
+            // Keep the original path intact. A self-issued rollover link is not self-signed.
+            if (!certChain.isEmpty() && !certChainWithoutRootCert.isEmpty()) {
+                X509Certificate signer = configuredCrlSigner(cert, (X509Certificate)certChain.get(0), certFactory);
+                if (signer != null) {
+                    certsAndCRLS.add(signer);
+                    List<X509Certificate> path = new ArrayList<>(certChainWithoutRootCert);
+                    path.set(0, signer);
+                    signerPath = certFactory.generateCertPath(path);
+                }
+            }
 
             //fetch CRLs obtained form the CDP extension of certificates
             for (URL url : cDPURLs) {
@@ -238,7 +311,14 @@ public class CRLValidator extends BaseValidator {
                 }
             }
 
-            certStore = CertStore.getInstance("Collection", new CollectionCertStoreParameters(certsAndCRLS));
+            if (signerPath != null) {
+                X509Certificate link = (X509Certificate)signerPath.getCertificates().get(0);
+                authorityStores = signerStores(certsAndCRLS, (X509Certificate)certChain.get(0), link);
+                certStore = authorityStores.get(0);
+            } else {
+                certStore = CertStore.getInstance("Collection", new CollectionCertStoreParameters(certsAndCRLS));
+                authorityStores = Collections.singletonList(certStore);
+            }
 
             if (LOG.isDebugEnabled()) {
                 LOG.debug("***********************");
@@ -286,11 +366,17 @@ public class CRLValidator extends BaseValidator {
         //do actual validation
         PKIXCertPathValidatorResult cpv_result;
         try {
-            // Only use the existing configured evidence. BC pairs eligible deltas with their base.
-            CertPathParameters validationParameters = useDeltaCRLs
-                    ? new PKIXExtendedParameters.Builder(params).setUseDeltasEnabled(true).build()
-                    : params;
-            cpv_result = (PKIXCertPathValidatorResult) validator.validate(certPath, validationParameters);
+            cpv_result = null;
+            for (CertStore authority : authorityStores) {
+                params.setCertStores(Collections.singletonList(authority));
+                CertPathParameters validationParameters = useDeltaCRLs
+                        ? new PKIXExtendedParameters.Builder(params).setUseDeltasEnabled(true).build()
+                        : params;
+                if (signerPath != null) {
+                    validator.validate(signerPath, validationParameters);
+                }
+                cpv_result = (PKIXCertPathValidatorResult) validator.validate(certPath, validationParameters);
+            }
             //if we are down here then validation is successful
             return new Validation(cert, certChain, Validation.Status.VALID, "This certificate is valid. Trust anchor for certificate is :" + cpv_result.getTrustAnchor().getTrustedCert().getSubjectDN());
 

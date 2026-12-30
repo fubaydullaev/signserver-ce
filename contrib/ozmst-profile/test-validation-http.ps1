@@ -1,7 +1,8 @@
 # JDK 21, PowerShell 7 and a local pinned SignServer image.
 param([Parameter(Mandatory)][string]$ProviderDir,
       [Parameter(Mandatory)][string]$ServerLib,
-      [switch]$Delta)
+      [switch]$Delta,
+      [switch]$Rollover)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 function Invoke-Docker {
@@ -15,6 +16,7 @@ $cli="$root/signserver/bin/signserver"
 $staging=Get-Item -LiteralPath $ProviderDir
 $w=$staging.FullName
 $dir=Join-Path ([IO.Path]::GetTempPath()) $cn
+if($Rollover -and $Delta){throw 'Choose only one evidence matrix'}
 $created=$false
 Push-Location $PSScriptRoot
 try {
@@ -23,7 +25,7 @@ try {
     javac -proc:none -cp $cp -d $dir PkixExplicitInterop.java ServerCrlInterop.java WorkerHttpFixture.java
     if($LASTEXITCODE){throw 'Fixture compilation failed'}
     $extra=@()
-    if($Delta){
+    if($Delta -or $Rollover){
         $source="$PSScriptRoot/../../signserver/modules/SignServer-Server/src/main/java/org/signserver/validationservice/server/CRLValidator.java"
         $server='SignServer-Server-7.7.1.jar'
         javac -proc:none -cp $cp -d $dir $source
@@ -31,12 +33,14 @@ try {
         Copy-Item "$ServerLib\$server" "$dir\$server"
         jar uf "$dir\$server" -C $dir org/signserver/validationservice/server/CRLValidator.class
         if($LASTEXITCODE){throw 'CRLValidator packaging failed'}
-        $extra+='--delta'
+        $extra+=if($Rollover){'--rollover'}else{'--delta'}
     }
-    java -cp $cp WorkerHttpFixture multi-cases.vec pkix.vec $dir @extra
+    $evidence=if($Rollover){'linked-lists.vec'}else{'pkix.vec'}
+    java -cp $cp WorkerHttpFixture multi-cases.vec $evidence $dir @extra
     if($LASTEXITCODE){throw 'Fixture generation failed'}
     Copy-Item SyntheticCrlHttp.java $dir
     foreach($worker in 7011..7030){
+        if($Rollover){continue}
         Copy-Item "$dir\$worker\4.crl" "$dir\$worker\root.crl"
         if($Delta){Copy-Item "$dir\$worker\15.crl" "$dir\$worker\delta.crl"}
         else{Copy-Item "$dir\$worker\5.crl" "$dir\$worker\leaf.crl"}
@@ -47,7 +51,7 @@ try {
     $opts+='--mount',"type=bind,source=$($staging.FullName)\$lib.jar,target=$target,readonly"
     }}
     $opts+='--mount',"type=bind,source=$w\synthetic-profiles.properties,target=/tmp/synthetic-profiles.properties,readonly"
-    if($Delta){
+    if($Delta -or $Rollover){
         $opts+='--mount',"type=bind,source=$dir\$server,target=$root/signserver/lib/$server,readonly"
     }
     Invoke-Docker @opts $im | Out-Null
@@ -65,15 +69,20 @@ try {
     Invoke-Docker exec $cn $cli reload all | Out-Null
     foreach($worker in 7011..7030){
         $ids=if($Delta){15,11,13,14,16,11,15,21,24,25,22,23,26}else{5,6,7,5}
+        if($Rollover){$ids='18-3','3-4','3-5','3-19','18-6','6-18','7-17','7-8','35-36','6-26','3-18'}
         $path=if($Delta){'delta.crl'}else{'leaf.crl'}
         foreach($id in $ids){
-            if($id -ge 21){
+            if($Rollover){
+                $left,$right=$id.Split('-')
+                Invoke-Docker cp "$dir\$worker\$left.crl" "${cn}:/tmp/http-wildfly/$worker/root.crl"
+                Invoke-Docker cp "$dir\$worker\$right.crl" "${cn}:/tmp/http-wildfly/$worker/leaf.crl"
+            } elseif($id -ge 21){
                 Invoke-Docker cp "$dir\$worker\base-$id.crl" "${cn}:/tmp/http-wildfly/$worker/base.crl"
             }
-            Invoke-Docker cp "$dir\$worker\$id.crl" "${cn}:/tmp/http-wildfly/$worker/$path"
+            if(!$Rollover){Invoke-Docker cp "$dir\$worker\$id.crl" "${cn}:/tmp/http-wildfly/$worker/$path"}
             [xml]$reply=(Invoke-Docker exec $cn curl -fsS --max-time 20 -H 'Content-Type: text/xml; charset=utf-8' -H 'SOAPAction: ""' --data-binary "@/tmp/http-wildfly/$worker/validate.xml" $endpoint) -join "`n"
             $decision=$reply.SelectSingleNode("//*[local-name()='isValidResponse']/return")
-            $expected=if($id -in 5,13,14,15,22){'VALID'}else{'DONTVERIFY'}
+            $expected=if($id -in '18-3','3-18','7-8','35-36',5,13,14,15,22){'VALID'}else{'DONTVERIFY'}
             $reason=switch($id){
                 6 {'Certificate revocation after'}
                 7 {'Cannot verify CRL'}
@@ -84,6 +93,13 @@ try {
                 25 {'Cannot verify delta CRL'}
                 23 {'Certificate revocation after .*keyCompromise'}
                 26 {'Certificate revocation after .*keyCompromise'}
+                '3-4' {'Certificate revocation after .*keyCompromise'}
+                '3-5' {'Certificate revocation after .*cACompromise'}
+                '3-19' {'Certificate revocation after .*cACompromise'}
+                '18-6' {'Certificate revocation after .*cACompromise'}
+                '6-18' {'Certificate revocation after .*cACompromise'}
+                '6-26' {'Certificate revocation after .*cACompromise'}
+                '7-17' {'No CRLs found'}
                 default {'Trust anchor'}
             }
             if(!$decision -or $decision.status -ne $expected -or $decision.statusMessage -notmatch $reason){
@@ -100,7 +116,8 @@ try {
             if(@($fetches | Where-Object {$_ -eq $uri}).Count -ne $ids.Count){throw "Unexpected fetch count for $uri"}
         }
     }
-    if($Delta){'ValidationWS: 260 decisions and 780 list fetches passed'}
+    if($Rollover){'ValidationWS: 220 rollover decisions and 440 HTTP fetches passed'}
+    elseif($Delta){'ValidationWS: 260 decisions and 780 list fetches passed'}
     else{'ValidationWS: 80 decisions and 160 list fetches passed'}
 } finally {
     if($created){ & docker rm -f $cn | Out-Null }

@@ -26,8 +26,15 @@ public final class ServerCrlInterop extends CRLValidator {
     }
     @Override
     protected boolean isTrustAnchor(java.security.cert.X509Certificate cert) {
-        return chain.get(1).equals(cert);
+        return chain.get(chain.size()-1).equals(cert);
     }
+    private Properties rolloverConfig;
+
+    @Override
+    protected Properties getIssuerProperties(Certificate target) {
+        return rolloverConfig;
+    }
+
     // Re-sign only these public test lists with their documented toy scalars.
     // The application evaluates dates using the system clock.
     static byte[] evidence(String hex, int scalar, List<Certificate> chain) throws Exception {
@@ -120,12 +127,91 @@ public final class ServerCrlInterop extends CRLValidator {
             new DERBitString(signature.sign())}).getEncoded("DER");
     }
 
+    static byte[] rolloverList(String[] row, int id, List<Certificate> signers) throws Exception {
+        int scalar = switch (id) {
+            case 17,18,19,20,25,28 -> 1;
+            case 16,23,32 -> 3;
+            default -> 2;
+        };
+        return evidence(row[id],scalar,signers);
+    }
+
+    private static void rollover(String filename, CertificateFactory factory, Path tmp) throws Exception {
+        int profiles=0;
+        for (String line : Files.readAllLines(Paths.get(filename))) {
+            String[] row=line.split("\\|");
+            var worker=new ServerCrlInterop();
+            List<Certificate> signers=new ArrayList<>();
+            for(int index : new int[]{1,0}) {
+                signers.add(factory.generateCertificate(new ByteArrayInputStream(Hex.decode(row[index]))));
+            }
+            worker.chain.add(signers.get(1));
+            Certificate target=factory.generateCertificate(new ByteArrayInputStream(Hex.decode(row[2])));
+            Properties settings=new Properties();
+            settings.setProperty("USEDELTACRLS","true");
+            worker.init(1,1,settings,null);
+            worker.rolloverConfig=new Properties();
+            worker.rolloverConfig.setProperty("CRLSIGNERCERT", Base64.getEncoder().encodeToString(Hex.decode(row[1])));
+            int[][] cases = {
+                {18},{3},{3,4},{3,5},{6},{7},{7,8},{3,19},{18,6},{6,18},
+                {18,3,5},{3,18,20},{18,3,4},{7,17},{3,28},{6,26},{35},{35,36}
+            };
+            String[] checks = {"valid","valid","keyCompromise","cACompromise","cACompromise",
+                    "certificateHold","valid","cACompromise","cACompromise","cACompromise",
+                    "cACompromise","cACompromise","keyCompromise","No CRLs found","cACompromise",
+                    "cACompromise","certificateHold","valid"};
+            if(checks.length!=cases.length) throw new IllegalStateException("Rollover case count");
+            int position=0;
+            for (int[] lists : cases) {
+                for (int id : lists) {
+                    Path file = tmp.resolve(id+".crl");
+                    Files.write(file,rolloverList(row,id,signers));
+                }
+                worker.lists.clear();
+                for (int id : lists) worker.lists.add(tmp.resolve(id+".crl").toUri().toURL());
+                var result = worker.validate(target,settings);
+                String reason=checks[position++];
+                Validation.Status expected=reason.equals("valid") ? Validation.Status.VALID : Validation.Status.DONTVERIFY;
+                if(result.getStatus()!=expected || (expected!=Validation.Status.VALID
+                        && !result.getStatusMessage().contains(reason))) {
+                    throw new IllegalStateException("Rollover "+profiles+" "+Arrays.toString(lists)+": "+result.getStatusMessage());
+                }
+            }
+            ++profiles;
+            worker.rolloverConfig.clear();
+            worker.lists.clear();
+            worker.lists.add(tmp.resolve("3.crl").toUri().toURL());
+            if(worker.validate(target,settings).getStatus()!=Validation.Status.DONTVERIFY)
+                throw new IllegalStateException("Replacement trusted without issuer link");
+            worker.rolloverConfig.setProperty("CRLSIGNERCERT",Base64.getEncoder().encodeToString(Hex.decode(row[0])));
+            try {
+                worker.validate(target,settings);
+                throw new IllegalStateException("Same-key signer accepted as a replacement");
+            } catch(org.signserver.common.SignServerException e) {
+                if(!e.getMessage().contains("Invalid same-name")) throw e;
+            }
+            worker.rolloverConfig.setProperty("CRLSIGNERCERT",Base64.getEncoder().encodeToString(Hex.decode(row[2])));
+            try {
+                worker.validate(target,settings);
+                throw new IllegalStateException("End entity accepted as CRL signer");
+            } catch(org.signserver.common.SignServerException e) {
+                if(!e.getMessage().contains("Invalid same-name")) throw e;
+            }
+        }
+        if(profiles!=20) throw new IllegalStateException("Incomplete rollover inventory");
+        System.out.println("SignServer CRLValidator: 420 rollover decisions passed");
+    }
+
     public static void main(String[] args) throws Exception {
         PkixExplicitInterop.install(args[0]);
         CertificateFactory factory = CertificateFactory.getInstance("X.509","BC");
         Path tmp = Files.createTempDirectory("synthetic-status-");
         int profiles = 0;
         try {
+            if(args.length==3) {
+                rollover(args[2],factory,tmp);
+                return;
+            }
             for(String line : Files.readAllLines(Paths.get(args[1]))) {
                 String[] fields = line.split("\\|");
                 ServerCrlInterop worker = new ServerCrlInterop();
@@ -201,7 +287,7 @@ public final class ServerCrlInterop extends CRLValidator {
             if(profiles != 20) throw new IllegalStateException("Incomplete profile inventory");
             System.out.println("SignServer CRLValidator: 40 valid, 20 revoked, 20 bad signatures rejected; 260 delta decisions and 20 invalid configurations");
         } finally {
-            for(int id : new int[]{4,5,6,7,8}) Files.deleteIfExists(tmp.resolve(id + ".crl"));
+            for(int id : new int[]{3,4,5,6,7,8,17,18,19,20,26,28,35,36}) Files.deleteIfExists(tmp.resolve(id + ".crl"));
             Files.deleteIfExists(tmp.resolve("base.crl"));
             Files.deleteIfExists(tmp.resolve("delta.crl"));
             Files.delete(tmp);

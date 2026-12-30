@@ -705,3 +705,39 @@ removal or an empty update. The runner asserts the specific reason on
 rejection. The variants are independent test inputs, not a chronological
 publication sequence. The deployment expects 260 decisions and 780
 HTTP requests in delta mode. The default full-list mode is unchanged.
+
+### Same-name CRL signer rollover
+
+For a direct CRL signing CA replacement with the same subject, put the
+single Base64 DER certificate (no PEM armor or line breaks) in
+WORKER<ID>.VAL1.ISSUER1.CRLSIGNERCERT. Keep the original certificate in
+CERTCHAIN and supply CRLs through the normal issuer settings. Use the
+validator and issuer numbers appropriate to the worker. USEDELTACRLS
+is a separate validator option. A deployment needs the fork validator
+and BC provider versions used by these tests.
+
+The linked certificate must have a distinct public key, the issuer's
+subject and issuer names, CA basic constraints, cRLSign permission and
+a signature from the original issuer. It is supplied as path evidence.
+The original trust anchor remains the only anchor. The worker checks the
+link and the request certificate against each supplied same-name signer
+group independently. If both groups are provided, both must establish
+status. A clear old list cannot cancel a newer signer's revocation, and
+a delta cannot release a hold under another key. Supply complete coverage
+for each group. This option targets a single replacement per issuer.
+It does not discover arbitrary new anchors or fetch URLs from the link.
+
+Run with the fork worker class first in RUN_CP, or run the isolated SOAP
+test against the pinned SignServer image:
+
+    java -cp RUN_CP ServerCrlInterop multi-cases.vec pkix.vec linked-lists.vec
+    ./test-validation-http.ps1 -ProviderDir PROVIDER_DIRECTORY -ServerLib EAR_LIBRARY_DIRECTORY -Rollover
+
+The 20-profile linked-lists.vec corpus is shared with the Java fork.
+The fixture re-signs public CRLs to use the same test validity window as
+the complete-list checks. The local runner expects 420 decisions, including
+absent links and invalid configuration. The deployed matrix uses workers
+7011 through 7030 and tests both list orders, signer and leaf revocation,
+hold release, permanent revocation and an unmatched delta. It checks 220
+decisions and four hundred forty loopback GETs. Use a fresh container for
+each mode. The delta-only and rollover switches are mutually exclusive.

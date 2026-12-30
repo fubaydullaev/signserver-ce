@@ -20,7 +20,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Iterator;
+import java.util.Map;
 import java.util.List;
 import java.util.Properties;
 
@@ -77,6 +79,8 @@ public class CRLValidator extends BaseValidator {
         List<CertStore> result = new ArrayList<>();
         for (List<Object> group : Arrays.asList(original, rollover)) {
             if (!group.isEmpty()) {
+                // Do not let provider iteration order settle conflicting publications.
+                rejectConflictingLists(group);
                 group.addAll(shared);
                 result.add(CertStore.getInstance("Collection", new CollectionCertStoreParameters(group)));
             }
@@ -85,6 +89,24 @@ public class CRLValidator extends BaseValidator {
             throw new java.security.cert.CRLException("No CRL supplied for the rollover issuer");
         }
         return result;
+    }
+
+    private static void rejectConflictingLists(List<Object> verified) throws CRLException {
+        Map<String, X509CRL> byScopeAndNumber = new HashMap<>();
+        java.util.Base64.Encoder encoder = java.util.Base64.getEncoder();
+        for (Object item : verified) {
+            X509CRL list = (X509CRL)item;
+            byte[] number = list.getExtensionValue("2.5.29.20"); // cRLNumber
+            if (number == null) {
+                continue;
+            }
+            byte[] scope = list.getExtensionValue("2.5.29.28"); // issuingDistributionPoint
+            String index = encoder.encodeToString(number) + ":" + (scope == null ? "" : encoder.encodeToString(scope));
+            X509CRL previous = byScopeAndNumber.putIfAbsent(index, list);
+            if (previous != null && !Arrays.equals(previous.getTBSCertList(), list.getTBSCertList())) {
+                throw new CRLException("Conflicting signed CRLs for the same scope and number");
+            }
+        }
     }
 
     /**
@@ -357,6 +379,8 @@ public class CRLValidator extends BaseValidator {
                 LOG.debug("printing trust anchor " + trustAnc.getTrustedCert().getSubjectDN().getName());
                 LOG.debug("***********************");
             }
+        } catch (CRLException e) {
+            return new Validation(cert, certChain, Validation.Status.DONTVERIFY, e.getMessage());
         } catch (Exception e) {
             LOG.error("Exception on preparing parameters for validation", e);
             throw new SignServerException(e.toString(), e);

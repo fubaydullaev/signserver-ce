@@ -735,9 +735,39 @@ test against the pinned SignServer image:
 
 The 20-profile linked-lists.vec corpus is shared with the Java fork.
 The fixture re-signs public CRLs to use the same test validity window as
-the complete-list checks. The local runner expects 420 decisions, including
+the complete-list checks. The local runner expects 900 decisions, including
 absent links and invalid configuration. The deployed matrix uses workers
 7011 through 7030 and tests both list orders, signer and leaf revocation,
 hold release, permanent revocation and an unmatched delta. It checks 220
 decisions and four hundred forty loopback GETs. Use a fresh container for
 each mode. The delta-only and rollover switches are mutually exclusive.
+
+### Reason partitions during same-name rollover
+
+Use the same isolated deployment and compiled classes as the rollover
+test. This is a separate deployment mode. Select one evidence matrix at
+a time.
+
+    ./test-validation-http.ps1 -ProviderDir PROVIDER_DIRECTORY -ServerLib EAR_LIBRARY_DIRECTORY -ReasonPartitions
+
+Two signed replacement lists cover complementary subsets of revocation
+reasons. The original issuer's complete list cannot provide the missing
+reasons for the replacement, even if it says the leaf is clear. Neither
+list ordering may hide an entry for the leaf or its CRL signer. Scoped
+deltas include key compromise, CA compromise and cessation of operation.
+The runner also serves identical copies and conflicting versions under
+three distinct loopback URLs. Twenty deployed workers each check eighteen
+SOAP responses and three HTTP GETs per request (360 decisions, 1080 GETs).
+
+In the configured rollover mode, after signature verification the worker
+compares the signed TBSCertList fields of numbered lists from the same
+signing key, issuer name and encoded issuing distribution point. If the
+same number and scope carry different content, the result is DONTVERIFY
+with a conflict diagnostic, independent of which list arrived first.
+The test includes complete and delta lists with the same number but
+different signed content. This conservative rule rejects those pairs
+even if an issuer can demonstrate equivalent status through a different
+encoding. Duplicate identical signed content remains acceptable.
+The comparison applies only to lists supplied together in one request.
+It is not a persistent sequence cache. Unnumbered lists have no number
+to compare and follow the original provider checks.

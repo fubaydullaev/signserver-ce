@@ -11,7 +11,8 @@ public class WorkerHttpFixture {
         var factory = CertificateFactory.getInstance("X.509","BC");
         Path dir = Paths.get(args[2]);
         boolean deltas = args.length == 4 && "--delta".equals(args[3]);
-        boolean rollover = args.length == 4 && "--rollover".equals(args[3]);
+        boolean partitions = args.length == 4 && "--reasons".equals(args[3]);
+        boolean rollover = partitions || (args.length == 4 && "--rollover".equals(args[3]));
         List<String> rows = Files.readAllLines(Paths.get(args[1]));
         if(rows.size() != 20) throw new IllegalArgumentException("Expected 20 profiles");
         Properties props = new Properties();
@@ -34,7 +35,7 @@ public class WorkerHttpFixture {
                 List<Certificate> signers = new ArrayList<>();
                 signers.add(factory.generateCertificate(new ByteArrayInputStream(Hex.decode(f[1]))));
                 signers.add(chain.get(0));
-                for (int id : new int[]{3,4,5,6,7,8,17,18,19,26,35,36}) {
+                for (int id : new int[]{3,4,5,6,7,8,9,10,11,12,13,14,15,17,18,19,26,35,36}) {
                     Files.write(folder.resolve(id+".crl"),ServerCrlInterop.rolloverList(f,id,signers));
                 }
             } else {
@@ -69,6 +70,9 @@ public class WorkerHttpFixture {
             if (rollover) {
                 props.setProperty(key+"VAL1.USEDELTACRLS","true");
                 props.setProperty(key+"VAL1.ISSUER1.CRLSIGNERCERT",Base64.getEncoder().encodeToString(Hex.decode(f[1])));
+            }
+            if (partitions) {
+                props.setProperty(key+"VAL1.ISSUER1.CRLPATHS",url+"root.crl,"+url+"leaf.crl,"+url+"delta.crl");
             }
             String body = "<s:Envelope xmlns:s='http://schemas.xmlsoap.org/soap/envelope/'><s:Body>"
                 + "<v:isValid xmlns:v='gen.ws.validationservice.protocol.signserver.org'>"

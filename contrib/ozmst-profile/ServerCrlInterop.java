@@ -154,12 +154,21 @@ public final class ServerCrlInterop extends CRLValidator {
             worker.rolloverConfig.setProperty("CRLSIGNERCERT", Base64.getEncoder().encodeToString(Hex.decode(row[1])));
             int[][] cases = {
                 {18},{3},{3,4},{3,5},{6},{7},{7,8},{3,19},{18,6},{6,18},
-                {18,3,5},{3,18,20},{18,3,4},{7,17},{3,28},{6,26},{35},{35,36}
+                {18,3,5},{3,18,20},{18,3,4},{7,17},{3,28},{6,26},{35},{35,36},
+                {9,10},{10,9},{9},{10},{11,10},{10,11},{12,10},{10,12},{9,10,14},{9,10,15},
+                {9,10,13},{18,9},{9,18},{18,9,10},{9,10,19},{19,9,10},{18,12,10},{9,10,18},
+                {10,9,11},{11,9,10},{10,9,10},{9,9,10},{9,10,11},{9,10,12}
             };
             String[] checks = {"valid","valid","keyCompromise","cACompromise","cACompromise",
                     "certificateHold","valid","cACompromise","cACompromise","cACompromise",
                     "cACompromise","cACompromise","keyCompromise","No CRLs found","cACompromise",
-                    "cACompromise","certificateHold","valid"};
+                    "Conflicting signed CRLs","certificateHold","valid",
+                    "valid","valid","status could not be determined","status could not be determined",
+                    "keyCompromise","keyCompromise","cACompromise","cACompromise","keyCompromise","cACompromise",
+                    "cessationOfOperation","status could not be determined","status could not be determined",
+                    "valid","cACompromise","cACompromise","cACompromise","valid",
+                    "Conflicting signed CRLs","Conflicting signed CRLs","valid","valid",
+                    "Conflicting signed CRLs","Conflicting signed CRLs"};
             if(checks.length!=cases.length) throw new IllegalStateException("Rollover case count");
             int position=0;
             for (int[] lists : cases) {
@@ -199,7 +208,7 @@ public final class ServerCrlInterop extends CRLValidator {
             }
         }
         if(profiles!=20) throw new IllegalStateException("Incomplete rollover inventory");
-        System.out.println("SignServer CRLValidator: 420 rollover decisions passed");
+        System.out.println("SignServer CRLValidator: 900 rollover decisions passed");
     }
 
     public static void main(String[] args) throws Exception {
@@ -287,7 +296,7 @@ public final class ServerCrlInterop extends CRLValidator {
             if(profiles != 20) throw new IllegalStateException("Incomplete profile inventory");
             System.out.println("SignServer CRLValidator: 40 valid, 20 revoked, 20 bad signatures rejected; 260 delta decisions and 20 invalid configurations");
         } finally {
-            for(int id : new int[]{3,4,5,6,7,8,17,18,19,20,26,28,35,36}) Files.deleteIfExists(tmp.resolve(id + ".crl"));
+            for(int id : new int[]{3,4,5,6,7,8,9,10,11,12,13,14,15,17,18,19,20,26,28,35,36}) Files.deleteIfExists(tmp.resolve(id + ".crl"));
             Files.deleteIfExists(tmp.resolve("base.crl"));
             Files.deleteIfExists(tmp.resolve("delta.crl"));
             Files.delete(tmp);

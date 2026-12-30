@@ -2,7 +2,8 @@
 param([Parameter(Mandatory)][string]$ProviderDir,
       [Parameter(Mandatory)][string]$ServerLib,
       [switch]$Delta,
-      [switch]$Rollover)
+      [switch]$Rollover,
+      [switch]$ReasonPartitions)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 function Invoke-Docker {
@@ -16,6 +17,10 @@ $cli="$root/signserver/bin/signserver"
 $staging=Get-Item -LiteralPath $ProviderDir
 $w=$staging.FullName
 $dir=Join-Path ([IO.Path]::GetTempPath()) $cn
+if($ReasonPartitions){
+    if($Rollover -or $Delta){throw 'Choose one matrix'}
+    $Rollover=$true
+}
 if($Rollover -and $Delta){throw 'Choose only one evidence matrix'}
 $created=$false
 Push-Location $PSScriptRoot
@@ -33,7 +38,7 @@ try {
         Copy-Item "$ServerLib\$server" "$dir\$server"
         jar uf "$dir\$server" -C $dir org/signserver/validationservice/server/CRLValidator.class
         if($LASTEXITCODE){throw 'CRLValidator packaging failed'}
-        $extra+=if($Rollover){'--rollover'}else{'--delta'}
+        $extra+=if($ReasonPartitions){'--reasons'}elseif($Rollover){'--rollover'}else{'--delta'}
     }
     $evidence=if($Rollover){'linked-lists.vec'}else{'pkix.vec'}
     java -cp $cp WorkerHttpFixture multi-cases.vec $evidence $dir @extra
@@ -70,10 +75,18 @@ try {
     foreach($worker in 7011..7030){
         $ids=if($Delta){15,11,13,14,16,11,15,21,24,25,22,23,26}else{5,6,7,5}
         if($Rollover){$ids='18-3','3-4','3-5','3-19','18-6','6-18','7-17','7-8','35-36','6-26','3-18'}
+        if($ReasonPartitions){
+            $ids='18-9-10','9-10-18','18-9-18','10-18-18','11-10-18','10-12-18',
+                 '9-10-14','9-10-15','9-10-13','9-10-19','19-9-10','9-9-10',
+                 '9-10-11','11-9-10','10-9-11','9-10-12','10-9-10','10-9-18'
+        }
         $path=if($Delta){'delta.crl'}else{'leaf.crl'}
         foreach($id in $ids){
             if($Rollover){
-                $left,$right=$id.Split('-')
+                $left,$right,$third=$id.Split('-')
+                if($ReasonPartitions){
+                    Invoke-Docker cp "$dir\$worker\$third.crl" "${cn}:/tmp/http-wildfly/$worker/delta.crl"
+                }
                 Invoke-Docker cp "$dir\$worker\$left.crl" "${cn}:/tmp/http-wildfly/$worker/root.crl"
                 Invoke-Docker cp "$dir\$worker\$right.crl" "${cn}:/tmp/http-wildfly/$worker/leaf.crl"
             } elseif($id -ge 21){
@@ -82,7 +95,7 @@ try {
             if(!$Rollover){Invoke-Docker cp "$dir\$worker\$id.crl" "${cn}:/tmp/http-wildfly/$worker/$path"}
             [xml]$reply=(Invoke-Docker exec $cn curl -fsS --max-time 20 -H 'Content-Type: text/xml; charset=utf-8' -H 'SOAPAction: ""' --data-binary "@/tmp/http-wildfly/$worker/validate.xml" $endpoint) -join "`n"
             $decision=$reply.SelectSingleNode("//*[local-name()='isValidResponse']/return")
-            $expected=if($id -in '18-3','3-18','7-8','35-36',5,13,14,15,22){'VALID'}else{'DONTVERIFY'}
+            $expected=if($id -in '18-9-10','9-10-18','9-9-10','10-9-10','10-9-18','18-3','3-18','7-8','35-36',5,13,14,15,22){'VALID'}else{'DONTVERIFY'}
             $reason=switch($id){
                 6 {'Certificate revocation after'}
                 7 {'Cannot verify CRL'}
@@ -98,8 +111,21 @@ try {
                 '3-19' {'Certificate revocation after .*cACompromise'}
                 '18-6' {'Certificate revocation after .*cACompromise'}
                 '6-18' {'Certificate revocation after .*cACompromise'}
-                '6-26' {'Certificate revocation after .*cACompromise'}
+                '6-26' {'Conflicting signed CRLs'}
                 '7-17' {'No CRLs found'}
+                '18-9-18' {'status could not be determined'}
+                '10-18-18' {'status could not be determined'}
+                '11-10-18' {'Certificate revocation after .*keyCompromise'}
+                '10-12-18' {'Certificate revocation after .*cACompromise'}
+                '9-10-14' {'Certificate revocation after .*keyCompromise'}
+                '9-10-15' {'Certificate revocation after .*cACompromise'}
+                '9-10-13' {'Certificate revocation after .*cessationOfOperation'}
+                '9-10-19' {'Certificate revocation after .*cACompromise'}
+                '19-9-10' {'Certificate revocation after .*cACompromise'}
+                '9-10-11' {'Conflicting signed CRLs'}
+                '11-9-10' {'Conflicting signed CRLs'}
+                '10-9-11' {'Conflicting signed CRLs'}
+                '9-10-12' {'Conflicting signed CRLs'}
                 default {'Trust anchor'}
             }
             if(!$decision -or $decision.status -ne $expected -or $decision.statusMessage -notmatch $reason){
@@ -110,13 +136,14 @@ try {
     }
     $fetches=Invoke-Docker exec $cn cat /tmp/issuer-fetch.log
     foreach($worker in 7011..7030){
-        $paths=if($Delta){'root.crl','base.crl','delta.crl'}else{'root.crl','leaf.crl'}
+        $paths=if($ReasonPartitions){'root.crl','leaf.crl','delta.crl'}elseif($Delta){'root.crl','base.crl','delta.crl'}else{'root.crl','leaf.crl'}
         foreach($path in $paths){
             $uri="/$worker/$path"
             if(@($fetches | Where-Object {$_ -eq $uri}).Count -ne $ids.Count){throw "Unexpected fetch count for $uri"}
         }
     }
-    if($Rollover){'ValidationWS: 220 rollover decisions and 440 HTTP fetches passed'}
+    if($ReasonPartitions){'ValidationWS: 360 reason decisions and 1080 HTTP fetches passed'}
+    elseif($Rollover){'ValidationWS: 220 rollover decisions and 440 HTTP fetches passed'}
     elseif($Delta){'ValidationWS: 260 decisions and 780 list fetches passed'}
     else{'ValidationWS: 80 decisions and 160 list fetches passed'}
 } finally {

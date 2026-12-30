@@ -36,6 +36,10 @@ public class WorkerHttpFixture {
             }
             if(deltas) {
                 Files.write(folder.resolve("base.crl"),ServerCrlInterop.numbered(f[5],10,-1,chain));
+                for (int id = 21; id <= 26; ++id) {
+                    Files.write(folder.resolve("base-" + id + ".crl"), ServerCrlInterop.lifecycleBase(f,id,chain));
+                    Files.write(folder.resolve(id + ".crl"), ServerCrlInterop.lifecycleDelta(f,id,chain));
+                }
                 for (int id : new int[]{11,13,14,15,16}) {
                     Files.write(folder.resolve(id + ".crl"),ServerCrlInterop.deltaEvidence(f,id,chain));
                 }

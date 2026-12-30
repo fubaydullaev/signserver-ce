@@ -41,13 +41,31 @@ public final class ServerCrlInterop extends CRLValidator {
         return signList(list,updated,scalar,chain);
     }
 
-    // Number 10 is a complete list; the remaining lists exercise base selection.
+    // Numbered synthetic evidence for the deployed worker and local path checks.
     static byte[] numbered(String hex, int number, int base, List<Certificate> chain) throws Exception {
+        return numbered(hex,number,base,chain,-1);
+    }
+
+    private static byte[] numbered(String hex, int number, int base, List<Certificate> chain,
+                                   int reason) throws Exception {
         ASN1Sequence list = ASN1Sequence.getInstance(Hex.decode(hex));
         ASN1Sequence tbs = ASN1Sequence.getInstance(list.getObjectAt(0));
         ASN1EncodableVector fields = new ASN1EncodableVector();
         for (int i = 0; i < tbs.size(); ++i) {
-            fields.add(i == 4 ? new ASN1UTCTime("271201000000Z") : tbs.getObjectAt(i));
+            if (i == 4) {
+                fields.add(new ASN1UTCTime("271201000000Z"));
+            } else if (i == 5 && reason >= 0) {
+                ASN1Sequence entries = ASN1Sequence.getInstance(tbs.getObjectAt(i));
+                if (entries.size() != 1) throw new IllegalArgumentException("Expected one synthetic entry");
+                ASN1Sequence entry = ASN1Sequence.getInstance(entries.getObjectAt(0));
+                var reasons = new org.bouncycastle.asn1.x509.ExtensionsGenerator();
+                reasons.addExtension(org.bouncycastle.asn1.x509.Extension.reasonCode,false,
+                        org.bouncycastle.asn1.x509.CRLReason.lookup(reason));
+                fields.add(new DERSequence(new DERSequence(new ASN1Encodable[]{
+                        entry.getObjectAt(0),entry.getObjectAt(1),reasons.generate()})));
+            } else {
+                fields.add(tbs.getObjectAt(i));
+            }
         }
         var extensions = new org.bouncycastle.asn1.x509.ExtensionsGenerator();
         var issuer = (java.security.cert.X509Certificate)chain.get(0);
@@ -69,6 +87,21 @@ public final class ServerCrlInterop extends CRLValidator {
         byte[] encoded = numbered(fields[empty ? 5 : 6],number,base,chain);
         if (id == 16) encoded[encoded.length - 1] ^= 1;
         return encoded;
+    }
+
+    static byte[] lifecycleBase(String[] fields, int id, List<Certificate> chain) throws Exception {
+        boolean permanent = id == 23 || id == 26;
+        int reason = permanent ? org.bouncycastle.asn1.x509.CRLReason.keyCompromise
+                               : org.bouncycastle.asn1.x509.CRLReason.certificateHold;
+        return numbered(fields[6],20,-1,chain,reason);
+    }
+
+    static byte[] lifecycleDelta(String[] fields, int id, List<Certificate> chain) throws Exception {
+        if (id == 21 || id == 26) return numbered(fields[5],id,20,chain);
+        byte[] result = numbered(fields[6],id,id == 24 ? 21 : 20,chain,
+                org.bouncycastle.asn1.x509.CRLReason.removeFromCRL);
+        if (id == 25) result[result.length - 1] ^= 1;
+        return result;
     }
 
     private static byte[] signList(ASN1Sequence list, DERSequence updated, int scalar,
@@ -145,10 +178,28 @@ public final class ServerCrlInterop extends CRLValidator {
                        verdict.getStatusMessage().contains("Certificate revocation after ")!=revoked)
                         throw new IllegalStateException("Delta " + id + ": " + verdict.getStatusMessage());
                 }
+                for (int id = 21; id <= 26; ++id) {
+                    Files.write(tmp.resolve("base.crl"),lifecycleBase(fields,id,worker.chain));
+                    Files.write(tmp.resolve("delta.crl"),lifecycleDelta(fields,id,worker.chain));
+                    Properties config = new Properties();
+                    config.setProperty("USEDELTACRLS","true");
+                    worker.init(1,1,config,null);
+                    Validation verdict = worker.validate(target,config);
+                    String reason = switch(id) {
+                        case 21,24 -> "certificateHold";
+                        case 22 -> "Trust anchor";
+                        case 23,26 -> "keyCompromise";
+                        case 25 -> "Cannot verify delta CRL";
+                        default -> throw new IllegalArgumentException();
+                    };
+                    Validation.Status expected = id == 22 ? Validation.Status.VALID : Validation.Status.DONTVERIFY;
+                    if(verdict.getStatus()!=expected || !verdict.getStatusMessage().contains(reason))
+                        throw new IllegalStateException("Profile "+profiles+" lifecycle "+id+": "+verdict.getStatusMessage());
+                }
                 ++profiles;
             }
             if(profiles != 20) throw new IllegalStateException("Incomplete profile inventory");
-            System.out.println("SignServer CRLValidator: 40 valid, 20 revoked, 20 bad signatures rejected; 140 delta decisions and 20 invalid configurations");
+            System.out.println("SignServer CRLValidator: 40 valid, 20 revoked, 20 bad signatures rejected; 260 delta decisions and 20 invalid configurations");
         } finally {
             for(int id : new int[]{4,5,6,7,8}) Files.deleteIfExists(tmp.resolve(id + ".crl"));
             Files.deleteIfExists(tmp.resolve("base.crl"));

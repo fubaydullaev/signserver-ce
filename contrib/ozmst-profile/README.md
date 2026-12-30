@@ -686,7 +686,7 @@ and the same EAR libraries and profile bundle as the HTTP test above.
     ./test-validation-http.ps1 -ProviderDir PROVIDER_DIRECTORY -ServerLib EAR_LIBRARY_DIRECTORY -Delta
 
 This mode builds the validator into a temporary copy of the server JAR.
-Twenty workers each fetch three loopback URLs for seven SOAP requests.
+Twenty workers each fetch three loopback URLs for thirteen SOAP requests.
 Complete issuer list 10 starts clear. An empty delta, a revoking delta,
 a delta needing base 11, a superseded delta 9, a bad signature, a second
 revoking delta lookup and restoration of the clear evidence exercise
@@ -694,3 +694,14 @@ the same URLs. Each diagnostic and each URL count is checked. The local
 ServerCrlInterop runner also checks disabled mode, invalid configuration
 and permanent revocation in the base. Tests use explicit synthetic keys
 and the fixture validity window documented above.
+
+The remaining six decisions per worker check hold and removal using
+controlled snapshots of complete list 20. A hold survives an empty update
+and a removal that needs a newer complete list. A corrupted removal must
+produce the delta signature diagnostic. Only an authenticated, eligible
+removeFromCRL clears the matching hold. A separate base with the same
+fixture serial revoked for keyCompromise stays revoked with either a
+removal or an empty update. The runner asserts the specific reason on
+rejection. The variants are independent test inputs, not a chronological
+publication sequence. The deployment expects 260 decisions and 780
+HTTP requests in delta mode. The default full-list mode is unchanged.

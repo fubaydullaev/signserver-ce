@@ -64,18 +64,26 @@ try {
     Invoke-Docker exec $cn $cli setproperties /tmp/http-wildfly/worker.properties | Out-Null
     Invoke-Docker exec $cn $cli reload all | Out-Null
     foreach($worker in 7011..7030){
-        $ids=if($Delta){15,11,13,14,16,11,15}else{5,6,7,5}
+        $ids=if($Delta){15,11,13,14,16,11,15,21,24,25,22,23,26}else{5,6,7,5}
         $path=if($Delta){'delta.crl'}else{'leaf.crl'}
         foreach($id in $ids){
+            if($id -ge 21){
+                Invoke-Docker cp "$dir\$worker\base-$id.crl" "${cn}:/tmp/http-wildfly/$worker/base.crl"
+            }
             Invoke-Docker cp "$dir\$worker\$id.crl" "${cn}:/tmp/http-wildfly/$worker/$path"
             [xml]$reply=(Invoke-Docker exec $cn curl -fsS --max-time 20 -H 'Content-Type: text/xml; charset=utf-8' -H 'SOAPAction: ""' --data-binary "@/tmp/http-wildfly/$worker/validate.xml" $endpoint) -join "`n"
             $decision=$reply.SelectSingleNode("//*[local-name()='isValidResponse']/return")
-            $expected=if($id -in 5,13,14,15){'VALID'}else{'DONTVERIFY'}
+            $expected=if($id -in 5,13,14,15,22){'VALID'}else{'DONTVERIFY'}
             $reason=switch($id){
                 6 {'Certificate revocation after'}
                 7 {'Cannot verify CRL'}
                 11 {'Certificate revocation after'}
                 16 {'Cannot verify delta CRL'}
+                21 {'Certificate revocation after .*certificateHold'}
+                24 {'Certificate revocation after .*certificateHold'}
+                25 {'Cannot verify delta CRL'}
+                23 {'Certificate revocation after .*keyCompromise'}
+                26 {'Certificate revocation after .*keyCompromise'}
                 default {'Trust anchor'}
             }
             if(!$decision -or $decision.status -ne $expected -or $decision.statusMessage -notmatch $reason){
@@ -92,7 +100,7 @@ try {
             if(@($fetches | Where-Object {$_ -eq $uri}).Count -ne $ids.Count){throw "Unexpected fetch count for $uri"}
         }
     }
-    if($Delta){'ValidationWS: 140 decisions and 420 list fetches passed'}
+    if($Delta){'ValidationWS: 260 decisions and 780 list fetches passed'}
     else{'ValidationWS: 80 decisions and 160 list fetches passed'}
 } finally {
     if($created){ & docker rm -f $cn | Out-Null }

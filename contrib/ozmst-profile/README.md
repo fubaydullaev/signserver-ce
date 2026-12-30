@@ -667,3 +667,30 @@ request must return HTTP 500 with an HTML error response and a new
 signing key mismatch diagnostic. The test rejects generic outages.
 This checks alias substitution on a software token. Physical disconnection
 and vendor-specific token events require separate deployment evidence.
+
+### Optional complete and delta evidence in CRLValidator
+
+Set WORKER<ID>.VAL1.USEDELTACRLS=true in the worker configuration and
+supply the root, complete issuer and delta URLs through the existing
+VAL1.ISSUER1.CRLPATHS setting. Replace VAL1 with the validator number
+in use. The default is false. Invalid Boolean text fails initialization.
+This setting enables the BC PKIX delta processing option for evidence
+already loaded by the application. It does not require a delta on every
+path or add a new network lookup. If an update is too old or needs a
+newer base, the authenticated complete CRL still governs the decision.
+An empty delta cannot clear a base revocation.
+
+Run the following from a checkout containing the fork's CRLValidator.java
+and the same EAR libraries and profile bundle as the HTTP test above.
+
+    ./test-validation-http.ps1 -ProviderDir PROVIDER_DIRECTORY -ServerLib EAR_LIBRARY_DIRECTORY -Delta
+
+This mode builds the validator into a temporary copy of the server JAR.
+Twenty workers each fetch three loopback URLs for seven SOAP requests.
+Complete issuer list 10 starts clear. An empty delta, a revoking delta,
+a delta needing base 11, a superseded delta 9, a bad signature, a second
+revoking delta lookup and restoration of the clear evidence exercise
+the same URLs. Each diagnostic and each URL count is checked. The local
+ServerCrlInterop runner also checks disabled mode, invalid configuration
+and permanent revocation in the base. Tests use explicit synthetic keys
+and the fixture validity window documented above.

@@ -1,6 +1,7 @@
 # JDK 21, PowerShell 7 and a local pinned SignServer image.
 param([Parameter(Mandatory)][string]$ProviderDir,
-      [Parameter(Mandatory)][string]$ServerLib)
+      [Parameter(Mandatory)][string]$ServerLib,
+      [switch]$Delta)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 function Invoke-Docker {
@@ -21,12 +22,24 @@ try {
     $cp="$dir;$w\bcprov.jar;$w\bcpkix.jar;$w\bcutil.jar;$ServerLib\*"
     javac -proc:none -cp $cp -d $dir PkixExplicitInterop.java ServerCrlInterop.java WorkerHttpFixture.java
     if($LASTEXITCODE){throw 'Fixture compilation failed'}
-    java -cp $cp WorkerHttpFixture multi-cases.vec pkix.vec $dir
+    $extra=@()
+    if($Delta){
+        $source="$PSScriptRoot/../../signserver/modules/SignServer-Server/src/main/java/org/signserver/validationservice/server/CRLValidator.java"
+        $server='SignServer-Server-7.7.1.jar'
+        javac -proc:none -cp $cp -d $dir $source
+        if($LASTEXITCODE){throw 'CRLValidator compilation failed'}
+        Copy-Item "$ServerLib\$server" "$dir\$server"
+        jar uf "$dir\$server" -C $dir org/signserver/validationservice/server/CRLValidator.class
+        if($LASTEXITCODE){throw 'CRLValidator packaging failed'}
+        $extra+='--delta'
+    }
+    java -cp $cp WorkerHttpFixture multi-cases.vec pkix.vec $dir @extra
     if($LASTEXITCODE){throw 'Fixture generation failed'}
     Copy-Item SyntheticCrlHttp.java $dir
     foreach($worker in 7011..7030){
         Copy-Item "$dir\$worker\4.crl" "$dir\$worker\root.crl"
-        Copy-Item "$dir\$worker\5.crl" "$dir\$worker\leaf.crl"
+        if($Delta){Copy-Item "$dir\$worker\15.crl" "$dir\$worker\delta.crl"}
+        else{Copy-Item "$dir\$worker\5.crl" "$dir\$worker\leaf.crl"}
     }
     $opts=@('run','-d','--name',$cn,'--network','none','--hostname','localhost','-e','TLS_SETUP_ENABLED=simple','-e','JAVA_TOOL_OPTIONS=-Dorg.bouncycastle.ozmst.algorithm2.config=/tmp/synthetic-profiles.properties')
     foreach($lib in 'bcprov','bcutil','bcpkix'){
@@ -34,6 +47,9 @@ try {
     $opts+='--mount',"type=bind,source=$($staging.FullName)\$lib.jar,target=$target,readonly"
     }}
     $opts+='--mount',"type=bind,source=$w\synthetic-profiles.properties,target=/tmp/synthetic-profiles.properties,readonly"
+    if($Delta){
+        $opts+='--mount',"type=bind,source=$dir\$server,target=$root/signserver/lib/$server,readonly"
+    }
     Invoke-Docker @opts $im | Out-Null
     $created=$true
     Invoke-Docker cp $dir "${cn}:/tmp/http-wildfly"
@@ -48,12 +64,20 @@ try {
     Invoke-Docker exec $cn $cli setproperties /tmp/http-wildfly/worker.properties | Out-Null
     Invoke-Docker exec $cn $cli reload all | Out-Null
     foreach($worker in 7011..7030){
-        foreach($id in 5,6,7,5){
-            Invoke-Docker cp "$dir\$worker\$id.crl" "${cn}:/tmp/http-wildfly/$worker/leaf.crl"
+        $ids=if($Delta){15,11,13,14,16,11,15}else{5,6,7,5}
+        $path=if($Delta){'delta.crl'}else{'leaf.crl'}
+        foreach($id in $ids){
+            Invoke-Docker cp "$dir\$worker\$id.crl" "${cn}:/tmp/http-wildfly/$worker/$path"
             [xml]$reply=(Invoke-Docker exec $cn curl -fsS --max-time 20 -H 'Content-Type: text/xml; charset=utf-8' -H 'SOAPAction: ""' --data-binary "@/tmp/http-wildfly/$worker/validate.xml" $endpoint) -join "`n"
             $decision=$reply.SelectSingleNode("//*[local-name()='isValidResponse']/return")
-            $expected=if($id -eq 5){'VALID'}else{'DONTVERIFY'}
-            $reason=switch($id){5 {'Trust anchor'} 6 {'Certificate revocation after'} 7 {'Cannot verify CRL'}}
+            $expected=if($id -in 5,13,14,15){'VALID'}else{'DONTVERIFY'}
+            $reason=switch($id){
+                6 {'Certificate revocation after'}
+                7 {'Cannot verify CRL'}
+                11 {'Certificate revocation after'}
+                16 {'Cannot verify delta CRL'}
+                default {'Trust anchor'}
+            }
             if(!$decision -or $decision.status -ne $expected -or $decision.statusMessage -notmatch $reason){
                 throw "Unexpected response for list $id, $($decision.status) $($decision.statusMessage)"
             }
@@ -62,11 +86,14 @@ try {
     }
     $fetches=Invoke-Docker exec $cn cat /tmp/issuer-fetch.log
     foreach($worker in 7011..7030){
-        foreach($uri in "/$worker/root.crl","/$worker/leaf.crl"){
-            if(@($fetches | Where-Object {$_ -eq $uri}).Count -ne 4){throw "Expected four GETs for $uri"}
+        $paths=if($Delta){'root.crl','base.crl','delta.crl'}else{'root.crl','leaf.crl'}
+        foreach($path in $paths){
+            $uri="/$worker/$path"
+            if(@($fetches | Where-Object {$_ -eq $uri}).Count -ne $ids.Count){throw "Unexpected fetch count for $uri"}
         }
     }
-    'ValidationWS passed 80 decisions and 160 HTTP fetches'
+    if($Delta){'ValidationWS: 140 decisions and 420 list fetches passed'}
+    else{'ValidationWS: 80 decisions and 160 list fetches passed'}
 } finally {
     if($created){ & docker rm -f $cn | Out-Null }
     Pop-Location

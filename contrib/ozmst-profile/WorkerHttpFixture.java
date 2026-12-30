@@ -10,6 +10,7 @@ public class WorkerHttpFixture {
         PkixExplicitInterop.install(args[0]);
         var factory = CertificateFactory.getInstance("X.509","BC");
         Path dir = Paths.get(args[2]);
+        boolean deltas = args.length == 4 && "--delta".equals(args[3]);
         List<String> rows = Files.readAllLines(Paths.get(args[1]));
         if(rows.size() != 20) throw new IllegalArgumentException("Expected 20 profiles");
         Properties props = new Properties();
@@ -33,6 +34,12 @@ public class WorkerHttpFixture {
                 if(id == 7) encoded[encoded.length-1] ^= 1;
                 Files.write(folder.resolve(id + ".crl"),encoded);
             }
+            if(deltas) {
+                Files.write(folder.resolve("base.crl"),ServerCrlInterop.numbered(f[5],10,-1,chain));
+                for (int id : new int[]{11,13,14,15,16}) {
+                    Files.write(folder.resolve(id + ".crl"),ServerCrlInterop.deltaEvidence(f,id,chain));
+                }
+            }
             String key = "WORKER" + worker + ".";
             props.setProperty(key+"NAME",name);
             props.setProperty(key+"TYPE","PROCESSABLE");
@@ -41,6 +48,10 @@ public class WorkerHttpFixture {
             props.setProperty(key+"VAL1.CLASSPATH","org.signserver.validationservice.server.CRLValidator");
             props.setProperty(key+"VAL1.ISSUER1.CERTCHAIN",pem.toString());
             props.setProperty(key+"VAL1.ISSUER1.CRLPATHS",url + "root.crl," + url + "leaf.crl");
+            if(deltas) {
+                props.setProperty(key+"VAL1.USEDELTACRLS","true");
+                props.setProperty(key+"VAL1.ISSUER1.CRLPATHS",url+"root.crl,"+url+"base.crl,"+url+"delta.crl");
+            }
             String body = "<s:Envelope xmlns:s='http://schemas.xmlsoap.org/soap/envelope/'><s:Body>"
                 + "<v:isValid xmlns:v='gen.ws.validationservice.protocol.signserver.org'>"
                 + "<serviceName>" + name + "</serviceName><base64Cert>"

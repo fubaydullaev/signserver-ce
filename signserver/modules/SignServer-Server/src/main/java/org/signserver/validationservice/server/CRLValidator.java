@@ -27,6 +27,7 @@ import java.util.Properties;
 import jakarta.persistence.EntityManager;
 
 import org.apache.log4j.Logger;
+import org.bouncycastle.jcajce.PKIXExtendedParameters;
 import org.signserver.server.cesecore.util.CertTools;
 import org.signserver.common.CryptoTokenOfflineException;
 import org.signserver.common.IllegalRequestException;
@@ -49,6 +50,7 @@ public class CRLValidator extends BaseValidator {
 
     /** Logger for this class. */
     private static final Logger LOG = Logger.getLogger(CRLValidator.class);
+    private boolean useDeltaCRLs;
 
     /**
      * @param workerId
@@ -61,6 +63,11 @@ public class CRLValidator extends BaseValidator {
     @Override
     public void init(int workerId, int validatorId, Properties props, EntityManager em) throws SignServerException {
         super.init(workerId, validatorId, props, em);
+        String flag = props.getProperty("USEDELTACRLS", "false").trim();
+        if (!"true".equalsIgnoreCase(flag) && !"false".equalsIgnoreCase(flag)) {
+            throw new SignServerException("USEDELTACRLS must be true or false");
+        }
+        useDeltaCRLs = Boolean.parseBoolean(flag);
 
     }
 
@@ -279,7 +286,11 @@ public class CRLValidator extends BaseValidator {
         //do actual validation
         PKIXCertPathValidatorResult cpv_result;
         try {
-            cpv_result = (PKIXCertPathValidatorResult) validator.validate(certPath, params);
+            // Only use the existing configured evidence. BC pairs eligible deltas with their base.
+            CertPathParameters validationParameters = useDeltaCRLs
+                    ? new PKIXExtendedParameters.Builder(params).setUseDeltasEnabled(true).build()
+                    : params;
+            cpv_result = (PKIXCertPathValidatorResult) validator.validate(certPath, validationParameters);
             //if we are down here then validation is successful
             return new Validation(cert, certChain, Validation.Status.VALID, "This certificate is valid. Trust anchor for certificate is :" + cpv_result.getTrustAnchor().getTrustedCert().getSubjectDN());
 

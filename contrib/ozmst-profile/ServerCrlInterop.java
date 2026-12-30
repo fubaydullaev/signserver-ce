@@ -38,6 +38,41 @@ public final class ServerCrlInterop extends CRLValidator {
             fields.add(i == 4 ? new ASN1UTCTime("271201000000Z") : tbs.getObjectAt(i));
         }
         DERSequence updated = new DERSequence(fields);
+        return signList(list,updated,scalar,chain);
+    }
+
+    // Number 10 is a complete list; the remaining lists exercise base selection.
+    static byte[] numbered(String hex, int number, int base, List<Certificate> chain) throws Exception {
+        ASN1Sequence list = ASN1Sequence.getInstance(Hex.decode(hex));
+        ASN1Sequence tbs = ASN1Sequence.getInstance(list.getObjectAt(0));
+        ASN1EncodableVector fields = new ASN1EncodableVector();
+        for (int i = 0; i < tbs.size(); ++i) {
+            fields.add(i == 4 ? new ASN1UTCTime("271201000000Z") : tbs.getObjectAt(i));
+        }
+        var extensions = new org.bouncycastle.asn1.x509.ExtensionsGenerator();
+        var issuer = (java.security.cert.X509Certificate)chain.get(0);
+        var authority = new org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils()
+                .createAuthorityKeyIdentifier(issuer.getPublicKey());
+        extensions.addExtension(org.bouncycastle.asn1.x509.Extension.authorityKeyIdentifier,false,authority);
+        extensions.addExtension(org.bouncycastle.asn1.x509.Extension.cRLNumber,false,new ASN1Integer(number));
+        if (base >= 0) {
+            extensions.addExtension(org.bouncycastle.asn1.x509.Extension.deltaCRLIndicator,true,new ASN1Integer(base));
+        }
+        fields.add(new DERTaggedObject(true,0,extensions.generate()));
+        return signList(list,new DERSequence(fields),2,chain);
+    }
+
+    static byte[] deltaEvidence(String[] fields, int id, List<Certificate> chain) throws Exception {
+        int base = id == 13 ? 11 : id == 14 ? 8 : 10;
+        int number = id == 14 ? 9 : id;
+        boolean empty = id == 15 || id == 17;
+        byte[] encoded = numbered(fields[empty ? 5 : 6],number,base,chain);
+        if (id == 16) encoded[encoded.length - 1] ^= 1;
+        return encoded;
+    }
+
+    private static byte[] signList(ASN1Sequence list, DERSequence updated, int scalar,
+                                   List<Certificate> chain) throws Exception {
         Certificate issuer = chain.get(2 - scalar);
         PkixExplicitInterop.TestPublic key = (PkixExplicitInterop.TestPublic)issuer.getPublicKey();
         var domain = key.parameters.getParameters();
@@ -81,12 +116,43 @@ public final class ServerCrlInterop extends CRLValidator {
                         throw new IllegalStateException("Profile " + profiles + " list " + id + ": " + result.getStatusMessage());
                     }
                 }
+                worker.lists.remove(1);
+                Files.write(tmp.resolve("base.crl"),numbered(fields[5],10,-1,worker.chain));
+                worker.lists.add(tmp.resolve("base.crl").toUri().toURL());
+                worker.lists.add(tmp.resolve("delta.crl").toUri().toURL());
+                Properties invalid=new Properties();
+                invalid.setProperty("USEDELTACRLS","not-a-boolean");
+                try {
+                    worker.init(1,1,invalid,null);
+                    throw new IllegalStateException("Invalid delta setting accepted");
+                } catch(org.signserver.common.SignServerException expected) {
+                    if(!expected.getMessage().contains("USEDELTACRLS")) throw expected;
+                }
+                for(int id : new int[]{11,12,13,14,15,16,17}) {
+                    boolean enabled=id!=11;
+                    Properties config=new Properties();
+                    if(enabled) config.setProperty("USEDELTACRLS","true");
+                    worker.init(1,1,config,null);
+                    if (id == 17) {
+                        Files.write(tmp.resolve("base.crl"),numbered(fields[6],10,-1,worker.chain));
+                    }
+                    Files.write(tmp.resolve("delta.crl"),deltaEvidence(fields,id,worker.chain));
+                    Validation verdict=worker.validate(target,config);
+                    boolean revoked=id==12 || id==17;
+                    if(id==16 && !verdict.getStatusMessage().contains("Cannot verify delta CRL"))
+                        throw new IllegalStateException("Unexpected bad delta diagnostic: "+verdict.getStatusMessage());
+                    if(verdict.getStatus()!=((revoked || id==16) ? Validation.Status.DONTVERIFY : Validation.Status.VALID) ||
+                       verdict.getStatusMessage().contains("Certificate revocation after ")!=revoked)
+                        throw new IllegalStateException("Delta " + id + ": " + verdict.getStatusMessage());
+                }
                 ++profiles;
             }
             if(profiles != 20) throw new IllegalStateException("Incomplete profile inventory");
-            System.out.println("SignServer CRLValidator: 40 valid, 20 revoked, 20 bad signatures rejected");
+            System.out.println("SignServer CRLValidator: 40 valid, 20 revoked, 20 bad signatures rejected; 140 delta decisions and 20 invalid configurations");
         } finally {
             for(int id : new int[]{4,5,6,7,8}) Files.deleteIfExists(tmp.resolve(id + ".crl"));
+            Files.deleteIfExists(tmp.resolve("base.crl"));
+            Files.deleteIfExists(tmp.resolve("delta.crl"));
             Files.delete(tmp);
         }
     }

@@ -138,6 +138,7 @@ public final class ServerCrlInterop extends CRLValidator {
 
     private static void rollover(String filename, CertificateFactory factory, Path tmp) throws Exception {
         int profiles=0;
+        int decisions = 0;
         for (String line : Files.readAllLines(Paths.get(filename))) {
             String[] row=line.split("\\|");
             var worker=new ServerCrlInterop();
@@ -157,8 +158,11 @@ public final class ServerCrlInterop extends CRLValidator {
                 {18,3,5},{3,18,20},{18,3,4},{7,17},{3,28},{6,26},{35},{35,36},
                 {9,10},{10,9},{9},{10},{11,10},{10,11},{12,10},{10,12},{9,10,14},{9,10,15},
                 {9,10,13},{18,9},{9,18},{18,9,10},{9,10,19},{19,9,10},{18,12,10},{9,10,18},
-                {10,9,11},{11,9,10},{10,9,10},{9,9,10},{9,10,11},{9,10,12}
+                {10,9,11},{11,9,10},{10,9,10},{9,9,10},{9,10,11},{9,10,12},
+                {3,4,5},{5,4,3},{9,10,14,15},{15,14,10,9},
+                {7,8,8},{8,8,7},{3,4,4},{4,4,3}
             };
+            String conflict = "Conflicting signed CRLs";
             String[] checks = {"valid","valid","keyCompromise","cACompromise","cACompromise",
                     "certificateHold","valid","cACompromise","cACompromise","cACompromise",
                     "cACompromise","cACompromise","keyCompromise","No CRLs found","cACompromise",
@@ -168,7 +172,8 @@ public final class ServerCrlInterop extends CRLValidator {
                     "cessationOfOperation","status could not be determined","status could not be determined",
                     "valid","cACompromise","cACompromise","cACompromise","valid",
                     "Conflicting signed CRLs","Conflicting signed CRLs","valid","valid",
-                    "Conflicting signed CRLs","Conflicting signed CRLs"};
+                    conflict,conflict,conflict,conflict,conflict,conflict,
+                    "valid","valid","keyCompromise","keyCompromise"};
             if(checks.length!=cases.length) throw new IllegalStateException("Rollover case count");
             int position=0;
             for (int[] lists : cases) {
@@ -186,6 +191,7 @@ public final class ServerCrlInterop extends CRLValidator {
                     throw new IllegalStateException("Rollover "+profiles+" "+Arrays.toString(lists)+": "+result.getStatusMessage());
                 }
             }
+            decisions += position;
             ++profiles;
             worker.rolloverConfig.clear();
             worker.lists.clear();
@@ -206,9 +212,10 @@ public final class ServerCrlInterop extends CRLValidator {
             } catch(org.signserver.common.SignServerException e) {
                 if(!e.getMessage().contains("Invalid same-name")) throw e;
             }
+            decisions += 3; // Missing issuer link and the two invalid signer configurations.
         }
-        if(profiles!=20) throw new IllegalStateException("Incomplete rollover inventory");
-        System.out.println("SignServer CRLValidator: 900 rollover decisions passed");
+        if(profiles!=20 || decisions!=1060) throw new IllegalStateException("Incomplete rollover inventory");
+        System.out.println("SignServer CRLValidator: " + decisions + " rollover decisions passed");
     }
 
     public static void main(String[] args) throws Exception {

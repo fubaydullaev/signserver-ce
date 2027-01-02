@@ -735,8 +735,27 @@ test against the pinned SignServer image:
 
 The 20-profile linked-lists.vec corpus is shared with the Java fork.
 The fixture re-signs public CRLs to use the same test validity window as
-the complete-list checks. The local runner expects 900 decisions, including
-absent links and invalid configuration. The deployed matrix uses workers
+the complete-list checks. The local runner expects 1060 decisions, including
+absent links and invalid configuration. The local matrix includes two
+orders for contradictory complete and partitioned delta evidence, with
+duplicate releases and duplicate revocations as controls. Lists 4 and 5
+disagree under one current issuer, while 14 and 15 share a partition.
+Only an explicit signed-conflict response passes these rejection cases.
+
+For a reproducible local run compile the current fork validation classes
+from the BC Java tree together with the server. In particular, use the
+same revision for CertPathValidatorUtilities, ReasonsMask and
+RFC3280CertPathUtilities. The standalone matrix uses JDK 21. Put the new
+classes before the synthetic provider jars and the server EAR libraries.
+An older bundle containing only the rolling signer changes can fail
+reason coverage at lists 9 and 10 before the conflict cases are reached.
+The following paths are relative to the BC Java provider source directory.
+
+    javac -proc:none -cp PROVIDER_AND_SERVER_CP -d OUTPUT org/bouncycastle/jce/provider/CertPathValidatorUtilities.java org/bouncycastle/jce/provider/ReasonsMask.java org/bouncycastle/jce/provider/RFC3280CertPathUtilities.java
+
+Use that OUTPUT directory first when compiling and running the server
+fixture. No new deployment results are implied by the local matrix.
+The deployed matrix uses workers
 7011 through 7030 and tests both list orders, signer and leaf revocation,
 hold release, permanent revocation and an unmatched delta. It checks 220
 decisions and four hundred forty loopback GETs. Use a fresh container for
